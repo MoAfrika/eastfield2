@@ -864,10 +864,10 @@ export function createApp(db: Database, config: Config) {
           if (user.role === "staff") {
             data.champion = await one(
               db,
-              "SELECT count(*) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS washes, coalesce(avg(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid'),0)::numeric(4,2) AS average_rating, count(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS ratings FROM bookings b LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.assigned_to=$1 AND b.start_at >= timestamptz '2026-11-01 00:00:00 Africa/Johannesburg' AND b.start_at < timestamptz '2026-12-01 00:00:00 Africa/Johannesburg'",
+              "SELECT count(*) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS washes, coalesce(avg(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid'),0)::numeric(4,2) AS average_rating, count(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS ratings FROM bookings b LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.assigned_to=$1 AND b.start_at >= timestamptz '2026-12-01 00:00:00 Africa/Johannesburg' AND b.start_at < timestamptz '2027-01-01 00:00:00 Africa/Johannesburg'",
               [user.id],
             );
-            const top = await one(db,"SELECT greatest(1,count(*)::int) AS washes FROM bookings WHERE status='Completed' AND payment_status='paid' AND start_at >= timestamptz '2026-11-01 00:00:00 Africa/Johannesburg' AND start_at < timestamptz '2026-12-01 00:00:00 Africa/Johannesburg' GROUP BY assigned_to ORDER BY count(*) DESC LIMIT 1");
+            const top = await one(db,"SELECT greatest(1,count(*)::int) AS washes FROM bookings WHERE assigned_to IS NOT NULL AND status='Completed' AND payment_status='paid' AND start_at >= timestamptz '2026-12-01 00:00:00 Africa/Johannesburg' AND start_at < timestamptz '2027-01-01 00:00:00 Africa/Johannesburg' GROUP BY assigned_to ORDER BY count(*) DESC LIMIT 1");
             data.champion.score = Math.round(((Number(data.champion.average_rating) / 5) * 60 + (data.champion.washes / Math.max(1, Number(top?.washes || 1))) * 40) * 10) / 10;
           }
           if (user.role === "admin") {

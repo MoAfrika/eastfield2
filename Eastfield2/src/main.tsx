@@ -702,10 +702,10 @@ function App() {
               <section className="competition-promo" aria-labelledby="competition-promo-title">
                 <div className="competition-promo-copy">
                   <span className="competition-promo-kicker">
-                    <Sparkles size={15} aria-hidden="true" /> NOVEMBER TEAM CHALLENGE
+                    <Sparkles size={15} aria-hidden="true" /> DECEMBER TEAM CHALLENGE
                   </span>
                   <h2 id="competition-promo-title">Who will be Eastfield’s 2026 Wash Champion?</h2>
-                  <p>Outstanding care is in the running for a <strong>R3,000 prize</strong>. The winner will be confirmed before December.</p>
+                  <p>Outstanding care is in the running for a <strong>R3,000 prize</strong>. Eligible washes count from 1 to 31 December.</p>
                 </div>
                 <div className="competition-promo-action">
                   <span className="competition-prize-label">THE PRIZE</span>
@@ -857,7 +857,7 @@ function App() {
           {page === "competition" && (
             <>
               <Heading
-                eyebrow="NOVEMBER 2026 · EASTFIELD TEAM CHALLENGE"
+                eyebrow="DECEMBER 2026 · EASTFIELD TEAM CHALLENGE"
                 title="Meet the Wash Champion."
                 subtitle="We’re recognising consistent quality, customer care and verified work across the Eastfield wash team."
               />
@@ -865,9 +865,9 @@ function App() {
                 <div>
                   <span className="competition-promo-kicker"><Sparkles size={15} aria-hidden="true" /> THE 2026 WASH CHAMPION</span>
                   <h2>Great care deserves a bright spotlight.</h2>
-                  <p>The competition runs from 1 to 30 November 2026. The verified winner will be confirmed and the R3,000 prize awarded before December.</p>
+                  <p>The competition runs from 1 to 31 December 2026. Eastfield will confirm the R3,000 winner after reviewing the final standings.</p>
                 </div>
-                <div className="competition-public-prize"><span>WINNING PRIZE</span><strong>R3,000</strong><small>Winner confirmed before December</small></div>
+                <div className="competition-public-prize"><span>WINNING PRIZE</span><strong>R3,000</strong><small>1–31 December 2026</small></div>
               </section>
               <section className="competition-public-grid" aria-label="Competition details">
                 <article className="panel">
@@ -883,7 +883,7 @@ function App() {
                   <span className="eyebrow">WHO CAN WIN</span>
                   <h2>Fair rules for every entrant.</h2>
                   <ul>
-                    <li>Open to active Eastfield wash staff assigned to eligible bookings during November 2026. Customers and the owner are not entrants.</li>
+                    <li>Open to active Eastfield wash staff assigned to eligible bookings during December 2026. Customers and the owner are not entrants.</li>
                     <li>Cancelled, unpaid, refunded, duplicate and test bookings do not count. Walk-ins count only when a staff assignment is recorded.</li>
                     <li>Reviews must come from the booking customer. Self-reviews, review pressure and changing assignments to influence results are prohibited.</li>
                     <li>The owner audits booking and payment records. Any adjustment must have a recorded reason; staff may appeal before the prize is awarded.</li>
@@ -1530,7 +1530,7 @@ function App() {
               <Heading
                 eyebrow="EASTFIELD EVENTS PORTAL"
                 title="The 2026 Wash Champion."
-                subtitle="A fair, evidence-led team challenge. Competition runs through 30 November 2026; the R3,000 prize is awarded before December."
+                subtitle="A fair, evidence-led team challenge. Competition runs through 31 December 2026; the R3,000 winner is confirmed after the final review."
               />
               <section className="panel competition-hero">
                 <span className="eyebrow">THE PRIZE</span>
@@ -1546,7 +1546,7 @@ function App() {
                 </ol>
                 <h3>Competition terms</h3>
                 <ul>
-                  <li>Open to active Eastfield wash staff assigned to eligible bookings between 1 and 30 November 2026. The owner and customers are not entrants.</li>
+                  <li>Open to active Eastfield wash staff assigned to eligible bookings between 1 and 31 December 2026. The owner and customers are not entrants.</li>
                   <li>Only completed, paid washes in the live booking system count. Cancelled, unpaid, refunded, duplicate, test and walk-in jobs without a recorded staff assignment are excluded.</li>
                   <li>Ratings must come from the customer account that made the booking. One rating per booking; staff must not solicit a particular score, review themselves or alter booking assignments to influence standings.</li>
                   <li>The owner will review assignment and payment records before confirming the winner. Suspected manipulation is investigated against the audit trail; affected entries can be removed with a recorded reason and staff may appeal before the prize is awarded.</li>
@@ -1558,7 +1558,7 @@ function App() {
                 <h2>Current verified standings</h2>
                 {(() => {
                   const entrants = new Map<string, any>();
-                  (data?.bookings || []).filter((b: Item) => b.assigned_to && b.status === "Completed" && b.payment_status === "paid" && b.start_at >= "2026-11-01" && b.start_at < "2026-12-01").forEach((b: Item) => {
+                  (data?.bookings || []).filter((b: Item) => b.assigned_to && b.status === "Completed" && b.payment_status === "paid" && Date.parse(b.start_at) >= Date.parse("2026-12-01T00:00:00+02:00") && Date.parse(b.start_at) < Date.parse("2027-01-01T00:00:00+02:00")).forEach((b: Item) => {
                     const e = entrants.get(b.assigned_to) || {name:b.assigned_name || `Team member ${b.assigned_to.slice(0,6)}`, washes:0, rating:0, rated:0};
                     e.washes++;
                     if (b.rating) { e.rating += Number(b.rating); e.rated++; }

@@ -1204,3 +1204,20 @@ test("PayFast sandbox checkout and notifications reconcile one booking once", as
   assert.deepEqual(await notify("COMPLETE"), { duplicate: true });
   assert.equal((await fixture.db.query("SELECT count(*)::int AS n FROM webhook_events")).rows[0].n, 1);
 });
+
+test("December Wash Champion counts only December bookings in South African time", async () => {
+  const staff = await auth("staff");
+  const { user } = (await request("/state", undefined, staff)).body;
+  const wash = await booking();
+  for (const [start, expected] of [
+    ["2026-11-30T21:59:59Z", 0], ["2026-11-30T22:00:00Z", 1],
+    ["2026-12-31T21:59:59Z", 1], ["2026-12-31T22:00:00Z", 0],
+  ] as const) {
+    await fixture.db.query(
+      "UPDATE bookings SET assigned_to=$1,status='Completed',payment_status='paid',start_at=$2,end_at=$2::timestamptz + interval '30 minutes' WHERE id=$3",
+      [user.id, start, wash.body.id],
+    );
+    const state = await request("/state", undefined, staff);
+    assert.equal(state.body.champion.washes, expected, start);
+  }
+});

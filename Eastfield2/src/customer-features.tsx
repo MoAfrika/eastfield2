@@ -210,7 +210,7 @@ export function CustomerFeatures({
       {user?.role === "staff" && page === "competition" && (
         <section className="panel feature-panel">
           <h2>Your Wash Champion progress</h2>
-          <p>Your private provisional score is based on completed paid washes assigned to you and verified customer ratings during November.</p>
+          <p>Your private provisional score is based on completed paid washes assigned to you and verified customer ratings during December 2026.</p>
           <div className="metric-grid three"><div className="metric"><span>Your score</span><strong>{Number(data?.champion?.score||0).toFixed(1)} / 100</strong></div><div className="metric"><span>Verified washes</span><strong>{data?.champion?.washes||0}</strong></div><div className="metric"><span>Average rating</span><strong>{data?.champion?.ratings ? `${Number(data.champion.average_rating).toFixed(2)} / 5` : "No ratings yet"}</strong></div></div>
           <p className="small muted">Only you and authorised administrators can see this individual score. Final standings remain provisional until the audit closes.</p>
         </section>
