@@ -3572,7 +3572,7 @@ function Reports({ data }: { data: Item | null }) {
     const refunds=(data?.refunds||[]).filter((r:Item)=>r.status==="completed"&&day(r.completed_at)===from);
     const lines=[
       ["section","reference","time_sast","service_or_method","status","assigned_staff","amount_zar"],
-      ...bookings.map((b:Item)=>["booking",b.reference,timeLabel(b.start_at),b.service_name,b.status,b.assigned_name||"",(Number(b.total||0)/100).toFixed(2)]),
+      ...bookings.map((b:Item)=>["booking",b.reference,timeLabel(b.start_at),b.service_name,`${b.status} / ${b.payment_status}`,b.assigned_name||"",(Number(b.total||0)/100).toFixed(2)]),
       ...payments.map((p:Item)=>["payment",p.reference, timeLabel(p.paid_at),p.provider,p.status,"",(p.amount/100).toFixed(2)]),
       ...refunds.map((r:Item)=>["refund",r.external_ref,day(r.completed_at),"refund",r.status,"",(-r.amount/100).toFixed(2)]),
       ["summary","","","bookings",bookings.length,"",""],

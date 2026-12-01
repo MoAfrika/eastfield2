@@ -742,8 +742,8 @@ export function createApp(db: Database, config: Config) {
           const own = user.role === "customer";
           const bookings = await rows(
             db,
-            `SELECT b.*,p.name AS customer_name,r.rating FROM bookings b JOIN profiles p ON p.id=b.user_id LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.location_id=$1 ${own ? "AND b.user_id=$2" : user.role === "staff" ? "AND b.start_at >= (now() AT TIME ZONE 'Africa/Johannesburg')::date AT TIME ZONE 'Africa/Johannesburg' AND b.start_at < ((now() AT TIME ZONE 'Africa/Johannesburg')::date+1) AT TIME ZONE 'Africa/Johannesburg'" : ""} ORDER BY b.start_at DESC`,
-            own ? [user.location_id, user.id] : [user.location_id],
+            `SELECT b.*,p.name AS customer_name,CASE WHEN $${own ? 3 : 2}='admin' THEN sp.name ELSE NULL END AS assigned_name,r.rating FROM bookings b JOIN profiles p ON p.id=b.user_id LEFT JOIN profiles sp ON sp.id=b.assigned_to LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.location_id=$1 ${own ? "AND b.user_id=$2" : user.role === "staff" ? "AND b.start_at >= (now() AT TIME ZONE 'Africa/Johannesburg')::date AT TIME ZONE 'Africa/Johannesburg' AND b.start_at < ((now() AT TIME ZONE 'Africa/Johannesburg')::date+1) AT TIME ZONE 'Africa/Johannesburg'" : ""} ORDER BY b.start_at DESC`,
+            own ? [user.location_id, user.id, user.role] : [user.location_id, user.role],
           );
           if (user.role === "staff")
             for (const item of bookings) {
@@ -898,7 +898,9 @@ export function createApp(db: Database, config: Config) {
         }
         if (path === "/waitlist/offer" && req.method === "POST") {
           requireRole(user,"admin");
-          const offeredAt=new Date(text(b.startAt,40));
+          const rawSlot=text(b.startAt,40);
+          if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(rawSlot)) fail(400,"Choose a valid slot time.");
+          const offeredAt=new Date(`${rawSlot}:00+02:00`);
           if(!Number.isFinite(+offeredAt)||+offeredAt<Date.now()||+offeredAt>Date.now()+30*86400000) fail(400,"Choose an available future time within 30 days.");
           const row=await one(db,"UPDATE waitlist_entries SET status='offered',offered_start_at=$1,offered_expires_at=now()+interval '30 minutes',updated_at=now() WHERE id=$2 AND location_id=$3 AND status='waiting' RETURNING id,user_id,preferred_date",[offeredAt,text(b.id,100),user.location_id]);
           if(!row) fail(409,"That waitlist entry is no longer waiting.");

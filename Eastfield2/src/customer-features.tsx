@@ -28,12 +28,14 @@ export function CustomerFeatures({
   const [alerts, setAlerts] = useState(false);
   const [installPrompt, setInstallPrompt] = useState<any>(null);
   const [installable, setInstallable] = useState(false);
+  const [iosInstall, setIosInstall] = useState(false);
   const seen = useRef(new Set<string>());
   const photoRequest = useRef(0);
   const washes: Item[] = data?.bookings || [];
   const customer = user?.role === "customer";
   const ready = customer ? washes.filter((b) => b.status === "Ready") : [];
   useEffect(() => {
+    setIosInstall(/iphone|ipad|ipod/i.test(navigator.userAgent) && !("standalone" in navigator && (navigator as any).standalone));
     seen.current.clear();
     photoRequest.current++;
     setBooking("");
@@ -188,6 +190,9 @@ export function CustomerFeatures({
             setInstallable(false);
           })}>Add app to home screen</button>
         </section>
+      )}
+      {iosInstall && ["home", "account"].includes(page) && (
+        <section className="panel feature-panel install-card"><h3>Add Eastfield to your iPhone</h3><p>Tap Share in Safari, then choose “Add to Home Screen”.</p></section>
       )}
       {user?.role === "customer" && page === "waitlist" && (
         <section className="panel feature-panel">
