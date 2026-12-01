@@ -6,14 +6,19 @@
     BlinkMacSystemFont,
     "Segoe UI",
     sans-serif;
-  color: #222b25;
-  background: #f5f6f2;
+  color: #001845;
+  background: #f7f8fa;
   font-synthesis: none;
-  --ink: #19221c;
-  --lime: #c5ed89;
-  --muted: #737c72;
-  --line: #e3e7dd;
-  --surface: #fff;
+  --ink: #001845;
+  --lime: #0466c8;
+  --muted: #33415c;
+  --line: #cbd2df;
+  --surface: #ffffff;
+  --ocean: #0466c8;
+  --navy: #001845;
+  --coral: #0466c8;
+  --mist: #e8edf4;
+  --cream: #f7f8fa;
 }
 * {
   box-sizing: border-box;
@@ -2830,12 +2835,12 @@ td select {
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  color: #e8eee8;
-  background: #101712;
-  --ink: #e8eee8;
-  --muted: #adb9af;
-  --line: #344338;
-  --surface: #19251d;
+  color: #f7f8fa;
+  background: #001233;
+  --ink: #f7f8fa;
+  --muted: #cbd2df;
+  --line: #33415c;
+  --surface: #002855;
 }
 [data-theme="dark"] body,
 [data-theme="dark"] .app,
@@ -2941,3 +2946,444 @@ td select {
     grid-template-columns: 1fr;
   }
 }
+
+/* Mobile usability: readable controls, safe areas, flexible content and keyboard-safe dialogs. */
+:root {
+  --muted: #596653;
+}
+button,
+.button,
+input:not([type="checkbox"]):not([type="radio"]),
+select {
+  min-height: 44px;
+}
+button,
+.button {
+  touch-action: manipulation;
+}
+input,
+select,
+textarea {
+  max-width: 100%;
+}
+main,
+.main-shell,
+.panel,
+.booking-panel,
+.booking-summary,
+.modal,
+.form-grid > *,
+.two-column > * {
+  min-width: 0;
+}
+.modal {
+  max-height: calc(100dvh - 32px);
+  overscroll-behavior: contain;
+}
+.modal-heading {
+  gap: 12px;
+}
+.modal-heading h2 {
+  overflow-wrap: anywhere;
+}
+.modal-heading .icon-button {
+  flex-shrink: 0;
+}
+.sidebar {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.error,
+.toast,
+.audit,
+.vehicle-row b,
+.payment-row {
+  overflow-wrap: anywhere;
+}
+.table-wrap {
+  max-width: 100%;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+}
+[data-theme="dark"] {
+  --muted: #b2c0ae;
+}
+@media (max-width: 700px) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px;
+  }
+  .topbar {
+    height: auto;
+    min-height: 68px;
+    flex-wrap: wrap;
+    padding: 10px 16px;
+  }
+  .top-actions {
+    margin-left: auto;
+    flex-wrap: wrap;
+  }
+  .avatar,
+  .icon-button,
+  .mobile-menu {
+    min-width: 44px;
+    min-height: 44px;
+  }
+  .breadcrumb {
+    font-size: 12px;
+  }
+  .nav-item {
+    font-size: 15px;
+  }
+  .booking-steps {
+    gap: 4px;
+    padding-top: 4px;
+  }
+  .booking-steps button {
+    font-size: 12px;
+    min-width: 58px;
+    white-space: normal;
+  }
+  .booking-panel {
+    border-radius: 16px;
+    padding: 22px 18px;
+  }
+  .booking-summary {
+    border-radius: 16px;
+    padding: 20px;
+  }
+  .wizard-actions {
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .wizard-actions button {
+    flex: 1;
+    min-height: 48px;
+    font-size: 14px;
+  }
+  .extra-choice strong,
+  .payment-choice strong {
+    font-size: 15px;
+  }
+  .extra-choice small,
+  .payment-choice small {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  .slot-heading {
+    flex-wrap: wrap;
+  }
+  .slot-heading span {
+    font-size: 12px;
+  }
+  .slots {
+    grid-template-columns: repeat(auto-fit, minmax(80px, 1fr));
+  }
+  .modal-backdrop {
+    padding: max(12px, env(safe-area-inset-top)) 12px
+      max(12px, env(safe-area-inset-bottom));
+  }
+  .modal {
+    padding: 24px 18px;
+    max-height: calc(100dvh - 48px);
+  }
+  .toast {
+    bottom: max(16px, env(safe-area-inset-bottom));
+    font-size: 14px;
+  }
+  .small,
+  .panel small {
+    font-size: 13px;
+    line-height: 1.5;
+  }
+  footer {
+    padding-bottom: max(24px, env(safe-area-inset-bottom));
+    font-size: 12px;
+    flex-wrap: wrap;
+  }
+}
+@media (max-width: 420px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .inline-form {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .inline-form label {
+    width: 100%;
+  }
+  .booking-steps {
+    justify-content: flex-start;
+  }
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .modal-backdrop {
+    align-items: flex-start;
+  }
+}
+@media (max-width: 700px) {
+  .hero {
+    grid-template-columns: minmax(0, 1fr);
+    min-height: 0;
+  }
+  .hero-content {
+    width: auto;
+    padding: 28px 24px 12px;
+  }
+  .hero-kicker {
+    font-size: 10px;
+    white-space: normal;
+  }
+  .hero h2 {
+    font-size: clamp(30px, 8vw, 42px);
+    line-height: 1.12;
+  }
+  .hero h2 br {
+    display: none;
+  }
+  .hero p {
+    font-size: 15px;
+    line-height: 1.6;
+  }
+  .hero button {
+    width: 100%;
+    min-height: 48px;
+    font-size: 15px;
+  }
+  .hero-foot {
+    flex-wrap: wrap;
+    font-size: 11px;
+    gap: 6px;
+    line-height: 1.5;
+  }
+  .hero-art {
+    margin: 0;
+    min-height: 160px;
+    justify-content: flex-start;
+    padding: 20px 28px;
+  }
+  .hero-logo {
+    width: 108px;
+    height: 108px;
+    margin: 0;
+    flex-shrink: 0;
+  }
+  .hero-tag {
+    left: auto;
+    right: 22px;
+    bottom: 40px;
+    font-size: 10px;
+  }
+  .hero-vertical {
+    display: none;
+  }
+  .page-heading p {
+    font-size: 15px;
+  }
+  .service-card p {
+    font-size: 13px;
+  }
+}
+
+/* Eastfield's refreshed Atlantic palette */
+:root, :root[data-theme="light"] {
+  color-scheme: light;
+  accent-color: var(--coral);
+}
+:root body, :root .app, :root main { background-color: var(--cream); }
+:root button:not(.secondary):not(.nav-item):not(.text-button) { background-color: var(--surface); color: var(--navy); }
+:root .hero button, :root button.primary, :root .button:not(.secondary) { background-color: var(--coral); color: #fff; }
+:root .nav-item.active, :root .step.active, :root .badge { background-color: var(--mist); color: var(--navy); }
+:root .sidebar, :root .panel, :root .next-card, :root .booking-panel,
+:root .metric, :root .queue-card, :root .topbar, :root .empty,
+:root .modal, :root .table-wrap, :root .receipt { border-color: var(--line); }
+:root .hero, :root .rewards-card { background-color: var(--navy); }
+:root a { color: var(--ocean); }
+:root[data-theme="dark"] body, :root[data-theme="dark"] .app,
+:root[data-theme="dark"] main { background-color: var(--navy); }
+:root[data-theme="dark"] button:not(.secondary):not(.nav-item):not(.text-button) { background-color: var(--surface); color: var(--cream); }
+:root[data-theme="dark"] .hero button, :root[data-theme="dark"] button.primary,
+:root[data-theme="dark"] .button:not(.secondary) { background-color: var(--coral); color: #fff; }
+
+.competition-hero { background:linear-gradient(125deg,var(--navy),var(--ocean)); color:var(--cream); padding:clamp(22px,4vw,42px); }
+.competition-hero .eyebrow { color:var(--mist); }
+.competition-hero h2 { color:var(--cream); font-size:clamp(24px,4vw,36px); margin:10px 0; }
+.competition-hero p { max-width:680px; color:var(--cream); }
+.competition-rules ol,.competition-rules ul { padding-left:22px; line-height:1.75; }
+.competition-rules li { padding:4px 0; }
+
+/* Readable blue/slate theme: reserve saturated blue for clear actions. */
+:root, :root[data-theme="light"] { color:#001845; background:#f7f8fa; --ink:#001845; --muted:#33415c; --line:#cbd2df; --surface:#fff; --lime:#0466c8; --ocean:#0466c8; --navy:#001845; --coral:#0466c8; --mist:#e8edf4; --cream:#f7f8fa; }
+:root button:not(.secondary):not(.nav-item):not(.text-button) { background:#fff; color:#001845; }
+:root .hero button, :root button.primary, :root .button:not(.secondary) { background:#0466c8; color:#fff; }
+:root .hero, :root .rewards-card { background:#001845; }
+:root .hero h2, :root .hero p, :root .rewards-card h2, :root .rewards-card p { color:#f7f8fa; }
+:root[data-theme="dark"] { color:#f7f8fa; background:#001233; --ink:#f7f8fa; --muted:#cbd2df; --line:#33415c; --surface:#002855; --lime:#0466c8; --ocean:#0466c8; --navy:#001845; --coral:#0466c8; --mist:#33415c; --cream:#f7f8fa; }
+:root[data-theme="dark"] button:not(.secondary):not(.nav-item):not(.text-button) { background:#002855; color:#f7f8fa; }
+:root[data-theme="dark"] .hero button, :root[data-theme="dark"] button.primary, :root[data-theme="dark"] .button:not(.secondary) { background:#0466c8; color:#fff; }
+:root[data-theme="dark"] .hero, :root[data-theme="dark"] .rewards-card { background:#001845; }
+:root a { color:#023e7d; }
+:root[data-theme="dark"] a { color:#aebbd0; }
+
+/* Homepage feature: keep the team competition visible before the booking hero. */
+.competition-promo {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: clamp(16px, 3vw, 36px);
+  margin: -8px 0 22px;
+  padding: clamp(18px, 2.5vw, 26px) clamp(20px, 3vw, 34px);
+  overflow: hidden;
+  border: 1px solid #31517b;
+  border-radius: 16px;
+  background: linear-gradient(112deg, #001233 0%, #002855 68%, #0353a4 100%);
+  color: #f7f8fa;
+  box-shadow: 0 12px 28px #00184518;
+}
+.competition-promo::after {
+  content: "";
+  position: absolute;
+  width: 220px;
+  height: 220px;
+  right: 21%;
+  top: -155px;
+  border: 1px solid #ffffff24;
+  border-radius: 50%;
+  box-shadow: 0 0 0 24px #ffffff08, 0 0 0 48px #ffffff06;
+  pointer-events: none;
+}
+.competition-promo-copy, .competition-promo-action { position: relative; z-index: 1; }
+.competition-promo-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: #dce9fa;
+  font-size: 10px;
+  font-weight: 750;
+  letter-spacing: 1.3px;
+}
+.competition-promo h2 {
+  margin: 8px 0 5px;
+  color: #fff;
+  font-size: clamp(20px, 2.4vw, 29px);
+  letter-spacing: -.5px;
+  line-height: 1.16;
+}
+.competition-promo p {
+  max-width: 650px;
+  margin: 0;
+  color: #e3ebf5;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.competition-promo p strong { color: #fff; }
+.competition-promo-action {
+  display: flex;
+  min-width: 204px;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+}
+.competition-prize-label {
+  color: #dce9fa;
+  font-size: 9px;
+  font-weight: 750;
+  letter-spacing: 1.4px;
+}
+.competition-prize {
+  color: #fff;
+  font-size: clamp(26px, 3vw, 37px);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+button.competition-promo-button {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 0 15px;
+  border: 1px solid #dce9fa;
+  border-radius: 9px;
+  background: #f7f8fa;
+  color: #001845;
+  font-size: 12px;
+  font-weight: 700;
+}
+button.competition-promo-button:hover { background: #dce9fa; }
+.competition-public-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 28px;
+  padding: clamp(24px, 4vw, 44px);
+  border: 1px solid #31517b;
+  border-radius: 16px;
+  background: linear-gradient(120deg, #001233, #002855 72%, #0353a4);
+  color: #f7f8fa;
+}
+.competition-public-hero h2 { max-width: 650px; margin: 12px 0; color: #fff; font-size: clamp(27px, 4vw, 42px); line-height: 1.08; }
+.competition-public-hero p { max-width: 650px; margin: 0; color: #e3ebf5; font-size: 15px; line-height: 1.65; }
+.competition-public-prize { display: flex; min-width: 220px; flex-direction: column; gap: 5px; padding: 20px; border: 1px solid #ffffff38; border-radius: 14px; background: #ffffff0d; }
+.competition-public-prize span, .competition-public-prize small { color: #dce9fa; font-size: 11px; }
+.competition-public-prize strong { color: #fff; font-size: clamp(36px, 5vw, 52px); line-height: 1.1; }
+.competition-public-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; margin-top: 20px; }
+.competition-public-grid .panel { padding: clamp(20px, 3vw, 30px); }
+.competition-public-grid .panel h2 { margin: 10px 0; color: var(--ink); font-size: clamp(20px, 2.4vw, 26px); }
+.competition-public-grid .panel ul { display: grid; gap: 11px; margin: 15px 0 0; padding-left: 20px; color: var(--ink); font-size: 14px; line-height: 1.65; }
+.competition-public-grid .panel li::marker { color: #0466c8; }
+.competition-public-note { margin: 18px 2px 32px; color: var(--muted); font-size: 13px; line-height: 1.65; }
+:root[data-theme="dark"] .competition-public-grid .panel h2,
+:root[data-theme="dark"] .competition-public-grid .panel ul { color: #f7f8fa; }
+.waitlist-entry { display:grid; gap:8px; padding:16px 0; border-bottom:1px solid var(--line); }
+.waitlist-entry:last-child { border-bottom:0; }
+.waitlist-entry>span { color:var(--muted); font-size:13px; }
+.waitlist-entry form { display:flex; align-items:end; gap:10px; flex-wrap:wrap; }
+.waitlist-entry form label { flex:1 1 220px; }
+.privacy-admin-panel,.operations-panel { margin-top:18px; }
+.install-card { border-color:#b8cce3; background:linear-gradient(120deg,#f3f8ff,#fff); }
+:root[data-theme="dark"] .install-card { background:linear-gradient(120deg,#10223a,#152033); }
+@media(max-width:600px) {
+  .waitlist-entry form { display:grid; grid-template-columns:1fr; }
+  .waitlist-entry form button { width:100%; }
+}
+
+@media (max-width: 700px) {
+  .competition-promo { grid-template-columns: minmax(0, 1fr); gap: 14px; margin: -12px 0 18px; padding: 18px; border-radius: 14px; }
+  .competition-promo h2 { max-width: 560px; font-size: clamp(21px, 6vw, 27px); }
+  .competition-promo p { font-size: 13px; }
+  .competition-promo-action { display: grid; grid-template-columns: 1fr auto; align-items: center; min-width: 0; gap: 0 10px; }
+  .competition-prize-label { grid-column: 1; align-self: end; }
+  .competition-prize { grid-column: 1; grid-row: 2; font-size: 27px; }
+  button.competition-promo-button { grid-column: 2; grid-row: 1 / span 2; min-height: 46px; margin: 0; padding: 0 12px; font-size: 12px; }
+  .competition-public-hero { grid-template-columns: 1fr; gap: 20px; }
+  .competition-public-prize { min-width: 0; }
+  .competition-public-grid { grid-template-columns: 1fr; gap: 12px; }
+  .competition-public-grid .panel ul { font-size: 13px; }
+}
+@media (max-width: 360px) {
+  .competition-promo { padding: 15px; }
+  .competition-promo-kicker { font-size: 9px; letter-spacing: 1px; }
+  .competition-promo-action { grid-template-columns: 1fr; }
+  .competition-prize-label, .competition-prize, button.competition-promo-button { grid-column: 1; grid-row: auto; }
+  button.competition-promo-button { justify-self: stretch; margin-top: 8px; }
+}
+
+/* Keep the existing wash hero in the same readable blue/slate system. */
+:root em { color: #0466c8; }
+:root .hero h2 em { color: #979dac; }
+:root .hero-kicker { color: #cbd2df; }
+:root .hero-kicker > span { background: #979dac; }
+:root .hero-art { background: radial-gradient(ellipse at 60% 40%, #33415c 0, transparent 68%); }
+:root .hero-tag { background: #979dac; border-color: #001845; color: #001845; }
+:root .hero-tag b { color: #001845; }
+:root button:focus-visible, :root a:focus-visible, :root input:focus-visible,
+:root select:focus-visible, :root textarea:focus-visible { outline-color: #0466c8; }
+:root button:hover, :root .button:hover { background: #0353a4; }
+:root .text-button:hover { color: #0353a4; }
+:root .hero button:hover { background: #e8edf4; }
+:root[data-theme="dark"] em { color: #979dac; }

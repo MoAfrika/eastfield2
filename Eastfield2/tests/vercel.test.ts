@@ -11,7 +11,14 @@ test("fresh Vercel database migration is repeatable and seeds ten-wash rewards w
   const db: Database = {
     query: (s, p) => pg.query(s, p),
     transaction: (fn) =>
-      pg.transaction((tx) => fn({ query: async (s, p) => !p && s.includes(";") ? ((await tx.exec(s)).at(-1) || { rows: [] }) : tx.query(s, p) })),
+      pg.transaction((tx) =>
+        fn({
+          query: async (s, p) =>
+            !p && s.includes(";")
+              ? (await tx.exec(s)).at(-1) || { rows: [] }
+              : tx.query(s, p),
+        }),
+      ),
   };
   try {
     await migrateDatabase(db);
@@ -22,7 +29,7 @@ test("fresh Vercel database migration is repeatable and seeds ten-wash rewards w
           "SELECT count(*)::int n FROM app_migrations",
         )
       ).rows[0].n,
-      3,
+      5,
     );
     const loc = (
       await pg.query<{ settings: { loyaltyTarget: number } }>(

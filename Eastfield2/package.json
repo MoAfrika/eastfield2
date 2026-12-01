@@ -1,7 +1,7 @@
 {
   "name": "eastfield-car-wash",
   "version": "1.0.0",
-  "description": "Mpho\u2019s car wash booking and operations application",
+  "description": "Eastfield Car Wash booking and operations application",
   "main": "index.js",
   "directories": {
     "test": "tests"

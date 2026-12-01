@@ -2,21 +2,82 @@ import {
   randomUUID,
   randomBytes,
   createHash,
-  scryptSync,
+  scrypt,
   timingSafeEqual,
 } from "node:crypto";
 import { one, rows, type Database, type SQL } from "./db.js";
-import { createCheckout, verifyWebhook, refundCheckout } from "./payments.js";
+import {
+  createCheckout,
+  verifyWebhook,
+  refundCheckout,
+  createPayFastCheckout,
+  parsePayFastNotification,
+  verifyPayFastSignature,
+  validatePayFastNotification,
+  isPayFastSourceIp,
+} from "./payments.js";
 export type Config = {
   demo: boolean;
   origin?: string;
   yocoKey?: string;
   webhookSecret?: string;
+  payfastMerchantId?: string;
+  payfastMerchantKey?: string;
+  payfastPassphrase?: string;
+  payfastSandbox?: boolean;
   livePayments?: boolean;
   production?: boolean;
+  sendReset?: (email: string, token: string) => Promise<void>;
 };
 const id = () => randomUUID(),
   hash = (s: string) => createHash("sha256").update(s).digest("hex");
+const derive = (password: string, salt: string): Promise<Buffer> =>
+  new Promise((resolve, reject) =>
+    scrypt(password, salt, 64, (err, key) =>
+      err ? reject(err) : resolve(key),
+    ),
+  );
+async function passwordHash(password: string) {
+  const salt = randomBytes(16).toString("hex");
+  return salt + ":" + (await derive(password, salt)).toString("hex");
+}
+function passwordInput(value: unknown, minimum = 1) {
+  if (typeof value !== "string" || value.length < minimum || value.length > 256)
+    fail(400, `Use between ${minimum} and 256 characters for your password.`);
+  return value as string;
+}
+async function limitedBody(req: Request, limit: number) {
+  if (Number(req.headers.get("content-length")) > limit)
+    fail(413, "Request too large.");
+  if (!req.body) return "";
+  const reader = req.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const part = await reader.read();
+      if (part.done) break;
+      size += part.value.byteLength;
+      if (size > limit) {
+        await reader.cancel();
+        fail(413, "Request too large.");
+      }
+      chunks.push(part.value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return Buffer.concat(chunks).toString("utf8");
+}
+async function throttle(db: SQL, key: string, limit: number) {
+  const row = await one(
+    db,
+    "INSERT INTO rate_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.window_at<now()-interval '15 minutes' THEN 1 ELSE rate_limits.count+1 END,window_at=CASE WHEN rate_limits.window_at<now()-interval '15 minutes' THEN now() ELSE rate_limits.window_at END RETURNING count",
+    [key],
+  );
+  if (row.count > limit)
+    fail(429, "Too many attempts. Please try again in 15 minutes.");
+}
 const states = [
   "Booked",
   "Checked in",
@@ -46,7 +107,10 @@ const text = (v: any, max = 120) =>
     ? v.trim()
     : fail(400, "Please complete the required fields.");
 const number = (v: any, min: number, max: number) =>
-  Number.isInteger(Number(v)) && Number(v) >= min && Number(v) <= max
+  (typeof v === "number" || (typeof v === "string" && v.trim() !== "")) &&
+  Number.isInteger(Number(v)) &&
+  Number(v) >= min &&
+  Number(v) <= max
     ? Number(v)
     : fail(400, "Enter a value within the allowed range.");
 export const businessDate = (v: any = Date.now()) =>
@@ -110,6 +174,7 @@ async function expire(q: SQL) {
   await q.query(
     "INSERT INTO loyalty_transactions(id,user_id,booking_id,kind,stamps) SELECT 'restore-'||l.booking_id,l.user_id,l.booking_id,'restore',-l.stamps FROM loyalty_transactions l JOIN bookings b ON b.id=l.booking_id WHERE b.status='Expired' AND l.kind='redeem' ON CONFLICT(booking_id,kind) DO NOTHING",
   );
+  await q.query("UPDATE waitlist_entries SET status='expired',updated_at=now() WHERE status='waiting' AND preferred_date<((now() AT TIME ZONE 'Africa/Johannesburg')::date) OR status='offered' AND offered_expires_at<now()");
 }
 async function location(q: SQL, lock = false) {
   return one(
@@ -118,6 +183,13 @@ async function location(q: SQL, lock = false) {
   );
 }
 async function quote(q: SQL, b: any, u?: any) {
+  if (
+    b.extras !== undefined &&
+    (!Array.isArray(b.extras) ||
+      b.extras.length > 30 ||
+      b.extras.some((x: unknown) => typeof x !== "string"))
+  )
+    fail(400, "Choose valid extras.");
   const s = await one(
     q,
     "SELECT * FROM services WHERE id=$1 AND active=true AND extra=false",
@@ -226,28 +298,43 @@ async function reserve(
 export function createApp(db: Database, config: Config) {
   if (config.demo && config.production)
     throw new Error("Demo mode is forbidden in a production deployment.");
-  return async function handle(req: Request): Promise<Response> {
+  return async function handle(
+    req: Request,
+    clientIp?: string,
+  ): Promise<Response> {
     let responseHeaders: Record<string, string> = {
       "Cache-Control": "no-store",
       "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "no-referrer",
+      "X-Frame-Options": "DENY",
     };
     try {
       const url = new URL(req.url),
         path = url.pathname.replace(/^\/api/, "");
+      if (!["GET", "POST"].includes(req.method)) {
+        responseHeaders.Allow = "GET, POST";
+        fail(405, "Method not allowed.");
+      }
+      if (path.startsWith("/auth/") && req.method === "POST" && clientIp)
+        await throttle(db, "auth-ip:" + hash(clientIp), 60);
       const cookie = req.headers
         .get("cookie")
         ?.match(/(?:^|;\s*)ef_session=([^;]+)/)?.[1];
       let user = cookie
         ? await one(
             db,
-            "SELECT p.id,p.name,p.email,p.role,p.location_id,p.marketing_consent FROM sessions s JOIN profiles p ON p.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",
+            "SELECT p.id,p.name,p.email,p.role,p.location_id,p.marketing_consent,p.phone,p.whatsapp_service_updates FROM sessions s JOIN profiles p ON p.id=s.user_id WHERE s.token_hash=$1 AND s.expires_at>now()",
             [hash(cookie)],
           )
         : null;
-      const raw = req.method === "POST" ? await req.text() : "";
+      const raw =
+        req.method === "POST"
+          ? await limitedBody(req, path === "/booking/photo" ? 500000 : 32000)
+          : "";
       if (raw.length > (path === "/booking/photo" ? 500000 : 32000))
         fail(413, "Request too large.");
-      if (req.method === "POST" && path !== "/webhook/yoco") {
+      const webhook = path === "/webhook/yoco" || path === "/webhook/payfast";
+      if (req.method === "POST" && !webhook) {
         const origin = req.headers.get("origin");
         if (!origin || origin !== (config.origin || url.origin))
           fail(403, "This request must come from the app.");
@@ -257,9 +344,11 @@ export function createApp(db: Database, config: Config) {
           fail(415, "JSON required.");
       }
       let b: any = {};
-      if (raw && path !== "/webhook/yoco") {
+      if (raw && !webhook) {
         try {
           b = JSON.parse(raw);
+          if (!b || typeof b !== "object" || Array.isArray(b))
+            fail(400, "Invalid request.");
         } catch {
           fail(400, "Invalid request.");
         }
@@ -267,6 +356,8 @@ export function createApp(db: Database, config: Config) {
       const result = await (async () => {
         if (path === "/catalog" && req.method === "GET") {
           const loc = await location(db);
+          const payfastReady = payfastConfigured(config);
+          const yocoReady = !!config.yocoKey;
           return {
             settings: loc.settings,
             services: await rows(
@@ -276,10 +367,12 @@ export function createApp(db: Database, config: Config) {
                 : "SELECT * FROM services WHERE active=true ORDER BY extra,price",
             ),
             demo: config.demo,
-            onlinePayments:
-              !!config.yocoKey &&
-              (!config.yocoKey.startsWith("sk_live_") || !!config.livePayments),
-            paymentTest: config.yocoKey?.startsWith("sk_test_") || false,
+            recoveryEnabled: !!config.sendReset,
+            onlinePayments: onlinePaymentEnabled(config),
+            paymentProvider: payfastReady ? "PayFast" : yocoReady ? "Yoco" : "",
+            paymentTest: payfastReady
+              ? !!config.payfastSandbox
+              : config.yocoKey?.startsWith("sk_test_") || false,
             user,
           };
         }
@@ -368,7 +461,7 @@ export function createApp(db: Database, config: Config) {
           const email = text(b.email, 254).toLowerCase();
           if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))
             fail(400, "Enter a valid email address.");
-          const password = text(b.password, 256);
+          const password = passwordInput(b.password);
           const window = await one(
             db,
             "INSERT INTO rate_limits VALUES($1,1,now()) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN rate_limits.window_at<now()-interval '15 minutes' THEN 1 ELSE rate_limits.count+1 END,window_at=CASE WHEN rate_limits.window_at<now()-interval '15 minutes' THEN now() ELSE rate_limits.window_at END RETURNING count",
@@ -379,7 +472,6 @@ export function createApp(db: Database, config: Config) {
           if (path.endsWith("signup")) {
             if (password.length < 12)
               fail(400, "Use at least 12 characters for your password.");
-            const salt = randomBytes(16).toString("hex");
             try {
               user = await one(
                 db,
@@ -390,7 +482,7 @@ export function createApp(db: Database, config: Config) {
                   email,
                   text(b.name, 80),
                   "customer",
-                  salt + ":" + scryptSync(password, salt, 64).toString("hex"),
+                  await passwordHash(password),
                 ],
               );
             } catch {
@@ -404,15 +496,88 @@ export function createApp(db: Database, config: Config) {
               p?.password_hash ||
               "placeholder:" + Buffer.alloc(64).toString("hex")
             ).split(":");
-            const calculated = scryptSync(password, salt, 64);
+            const calculated = await derive(password, salt);
             if (
               !p?.password_hash ||
+              !/^[a-f0-9]{128}$/.test(digest || "") ||
               !timingSafeEqual(calculated, Buffer.from(digest, "hex"))
             )
               fail(401, "Email or password is incorrect.");
             user = p;
           }
           return session(user);
+        }
+        if (path === "/auth/forgot" && req.method === "POST") {
+          if (!config.sendReset)
+            fail(
+              503,
+              "Password recovery is unavailable. Please contact the business.",
+            );
+          const email = text(b.email, 254).toLowerCase();
+          await throttle(db, "reset-request:" + hash(email), 3);
+          const profile = await one(
+            db,
+            "SELECT id FROM profiles WHERE email=$1 AND password_hash IS NOT NULL",
+            [email],
+          );
+          if (profile) {
+            const token = randomBytes(32).toString("hex");
+            await db.query(
+              "DELETE FROM password_resets WHERE expires_at < now() OR user_id=$1",
+              [profile.id],
+            );
+            await db.query(
+              "INSERT INTO password_resets(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '20 minutes')",
+              [hash(token), profile.id],
+            );
+            try {
+              await config.sendReset!(email, token);
+            } catch {
+              await db.query(
+                "DELETE FROM password_resets WHERE token_hash=$1",
+                [hash(token)],
+              );
+              console.error("Recovery email delivery failed");
+            }
+          }
+          return {
+            ok: true,
+            message:
+              "If this email has an account, a reset link will arrive shortly. Check spam too.",
+          };
+        }
+        if (path === "/auth/reset" && req.method === "POST") {
+          const token = text(b.token, 64);
+          if (!/^[a-f0-9]{64}$/.test(token))
+            fail(400, "This reset link is invalid or expired.");
+          await throttle(db, "reset-token:" + hash(token), 5);
+          const password = passwordInput(b.password, 12);
+          const digest = await passwordHash(password);
+          await db.transaction(async (q) => {
+            const reset = await one(
+              q,
+              "DELETE FROM password_resets WHERE token_hash=$1 AND expires_at>now() RETURNING user_id",
+              [hash(token)],
+            );
+            if (!reset)
+              fail(
+                400,
+                "This reset link is invalid or expired. Request another.",
+              );
+            await q.query("UPDATE profiles SET password_hash=$1 WHERE id=$2", [
+              digest,
+              reset.user_id,
+            ]);
+            await q.query("DELETE FROM sessions WHERE user_id=$1", [
+              reset.user_id,
+            ]);
+            await q.query("DELETE FROM password_resets WHERE user_id=$1", [
+              reset.user_id,
+            ]);
+          });
+          responseHeaders["Set-Cookie"] =
+            "ef_session=; Path=/; HttpOnly; SameSite=Strict; Max-Age=0";
+          return { ok: true };
         }
         if (path === "/auth/logout" && req.method === "POST") {
           if (cookie)
@@ -496,6 +661,49 @@ export function createApp(db: Database, config: Config) {
                 "UPDATE payments SET status='failed' WHERE id=$1 AND status<>'paid'",
                 [payment.id],
               );
+            return { ok: true };
+          });
+        }
+        if (path === "/webhook/payfast" && req.method === "POST") {
+          if (!config.payfastMerchantId || !config.payfastPassphrase)
+            fail(503, "PayFast notifications are not configured.");
+          let fields: Record<string, string>;
+          try {
+            fields = parsePayFastNotification(raw);
+          } catch {
+            fail(400, "Invalid PayFast notification.");
+          }
+          if (!verifyPayFastSignature(fields!, config.payfastPassphrase!))
+            fail(401, "Invalid PayFast signature.");
+          if (!isPayFastSourceIp(clientIp))
+            fail(401, "PayFast notification source is not trusted.");
+          if (fields!.merchant_id !== config.payfastMerchantId)
+            fail(400, "PayFast merchant mismatch.");
+          if (!(await validatePayFastNotification(fields!, !!config.payfastSandbox)))
+            fail(400, "PayFast could not validate this notification.");
+          if (fields!.payment_status !== "COMPLETE")
+            return { ignored: true };
+          const bookingId = fields!.m_payment_id,
+            paymentId = fields!.pf_payment_id;
+          if (!bookingId || !paymentId || !/^\d+(?:\.\d{1,2})?$/.test(fields!.amount_gross || ""))
+            fail(400, "Incomplete PayFast notification.");
+          return db.transaction(async (q) => {
+            const loc = await location(q, true);
+            const eventId = `payfast:${paymentId}`;
+            if (await one(q, "SELECT id FROM webhook_events WHERE id=$1", [eventId]))
+              return { duplicate: true };
+            const payment = await one(
+              q,
+              "SELECT p.*,b.total,b.location_id FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.booking_id=$1 AND p.provider='payfast' AND b.location_id=$2 ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE",
+              [bookingId, loc.id],
+            );
+            if (!payment) fail(404, "PayFast booking was not found.");
+            if (Math.round(Number(fields!.amount_gross) * 100) !== payment.amount || payment.amount !== payment.total)
+              fail(400, "PayFast amount mismatch.");
+            await q.query("INSERT INTO webhook_events VALUES($1,$2,now())", [eventId, "payfast.payment_complete"]);
+            if (payment.status === "paid") return { duplicate: true };
+            await q.query("UPDATE payments SET provider_ref=$1 WHERE id=$2", [paymentId, payment.id]);
+            await paid(q, { ...payment, provider_ref: paymentId, status: "pending" });
             return { ok: true };
           });
         }
@@ -594,11 +802,12 @@ export function createApp(db: Database, config: Config) {
           const own = user.role === "customer";
           const bookings = await rows(
             db,
-            `SELECT b.*,p.name AS customer_name,r.rating FROM bookings b JOIN profiles p ON p.id=b.user_id LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.location_id=$1 ${own ? "AND b.user_id=$2" : user.role === "staff" ? "AND b.start_at >= (now() AT TIME ZONE 'Africa/Johannesburg')::date AT TIME ZONE 'Africa/Johannesburg' AND b.start_at < ((now() AT TIME ZONE 'Africa/Johannesburg')::date+1) AT TIME ZONE 'Africa/Johannesburg'" : ""} ORDER BY b.start_at DESC`,
-            own ? [user.location_id, user.id] : [user.location_id],
+            `SELECT b.*,p.name AS customer_name,CASE WHEN $${own ? 3 : 2}='admin' THEN sp.name ELSE NULL END AS assigned_name,r.rating FROM bookings b JOIN profiles p ON p.id=b.user_id LEFT JOIN profiles sp ON sp.id=b.assigned_to LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.location_id=$1 ${own ? "AND b.user_id=$2" : user.role === "staff" ? "AND b.start_at >= (now() AT TIME ZONE 'Africa/Johannesburg')::date AT TIME ZONE 'Africa/Johannesburg' AND b.start_at < ((now() AT TIME ZONE 'Africa/Johannesburg')::date+1) AT TIME ZONE 'Africa/Johannesburg'" : ""} ORDER BY b.start_at DESC`,
+            own ? [user.location_id, user.id, user.role] : [user.location_id, user.role],
           );
           if (user.role === "staff")
             for (const item of bookings) {
+              item.paymentConfirmed = item.payment_status === "paid";
               delete item.total;
               delete item.payment_status;
               delete item.request_hash;
@@ -640,6 +849,27 @@ export function createApp(db: Database, config: Config) {
               [user.location_id],
             ),
           };
+          if (user.role === "customer") {
+            data.waitlist = await rows(
+              db,
+              "SELECT w.*,s.name AS service_name FROM waitlist_entries w JOIN services s ON s.id=w.service_id WHERE w.user_id=$1 ORDER BY w.created_at DESC LIMIT 20",
+              [user.id],
+            );
+            data.privacyRequests = await rows(
+              db,
+              "SELECT id,kind,details,status,resolution,created_at,updated_at FROM privacy_requests WHERE user_id=$1 ORDER BY created_at DESC LIMIT 10",
+              [user.id],
+            );
+          }
+          if (user.role === "staff") {
+            data.champion = await one(
+              db,
+              "SELECT count(*) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS washes, coalesce(avg(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid'),0)::numeric(4,2) AS average_rating, count(r.rating) FILTER (WHERE b.status='Completed' AND b.payment_status='paid')::int AS ratings FROM bookings b LEFT JOIN reviews r ON r.booking_id=b.id WHERE b.assigned_to=$1 AND b.start_at >= timestamptz '2026-12-01 00:00:00 Africa/Johannesburg' AND b.start_at < timestamptz '2027-01-01 00:00:00 Africa/Johannesburg'",
+              [user.id],
+            );
+            const top = await one(db,"SELECT greatest(1,count(*)::int) AS washes FROM bookings WHERE assigned_to IS NOT NULL AND status='Completed' AND payment_status='paid' AND start_at >= timestamptz '2026-12-01 00:00:00 Africa/Johannesburg' AND start_at < timestamptz '2027-01-01 00:00:00 Africa/Johannesburg' GROUP BY assigned_to ORDER BY count(*) DESC LIMIT 1");
+            data.champion.score = Math.round(((Number(data.champion.average_rating) / 5) * 60 + (data.champion.washes / Math.max(1, Number(top?.washes || 1))) * 40) * 10) / 10;
+          }
           if (user.role === "admin") {
             data.payments = await rows(
               db,
@@ -659,6 +889,8 @@ export function createApp(db: Database, config: Config) {
               [user.location_id],
             );
             data.promotions = await rows(db, "SELECT * FROM promotions");
+            data.waitlist = await rows(db,"SELECT w.*,p.name AS customer_name,p.phone,s.name AS service_name FROM waitlist_entries w JOIN profiles p ON p.id=w.user_id JOIN services s ON s.id=w.service_id WHERE w.location_id=$1 AND w.status IN ('waiting','offered') ORDER BY w.preferred_date,w.created_at",[user.location_id]);
+            data.privacyRequests = await rows(db,"SELECT r.*,p.name AS customer_name,p.email FROM privacy_requests r JOIN profiles p ON p.id=r.user_id WHERE p.location_id=$1 AND r.status IN ('open','in_review') ORDER BY r.created_at",[user.location_id]);
           }
           return data;
         }
@@ -697,11 +929,63 @@ export function createApp(db: Database, config: Config) {
           return changed;
         }
         if (path === "/profile" && req.method === "POST") {
+          requireRole(user,"customer","staff","admin");
+          const phone = b.phone ? text(b.phone, 30).replace(/[\s()\-]/g, "") : null;
+          if (phone && !/^\+?[0-9]{9,15}$/.test(phone)) fail(400,"Enter a valid mobile number, including country code if needed.");
+          if (b.whatsappServiceUpdates === true && !phone) fail(400,"Add a mobile number before opting into WhatsApp service updates.");
           await db.query(
-            "UPDATE profiles SET name=$1,marketing_consent=$2 WHERE id=$3",
-            [text(b.name, 80), b.marketingConsent === true, user.id],
+            "UPDATE profiles SET name=$1,marketing_consent=$2,phone=$3,whatsapp_service_updates=$4 WHERE id=$5",
+            [text(b.name, 80), b.marketingConsent === true, phone, b.whatsappServiceUpdates === true, user.id],
           );
           return { ok: true };
+        }
+        if (path === "/waitlist" && req.method === "POST") {
+          requireRole(user, "customer");
+          const date = text(b.date, 10), serviceId = text(b.serviceId, 100);
+          if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || date < businessDate() || date > businessDate(Date.now()+30*86400000)) fail(400,"Choose a date within the next 30 days.");
+          const service = await one(db,"SELECT id FROM services WHERE id=$1 AND location_id=$2 AND active=true AND extra=false",[serviceId,user.location_id]);
+          if (!service) fail(400,"Choose an available wash service.");
+          const entry = await one(db,"INSERT INTO waitlist_entries(id,location_id,user_id,service_id,preferred_date) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,preferred_date,service_id) DO UPDATE SET status='waiting',updated_at=now() WHERE waitlist_entries.status IN ('cancelled','expired') RETURNING id",[id(),user.location_id,user.id,serviceId,date]);
+          if (!entry) fail(409,"You are already on the waitlist for that wash and date.");
+          await stamp(db,user,"waitlist.join",entry.id,{date,serviceId});
+          return {ok:true};
+        }
+        if (path === "/waitlist/cancel" && req.method === "POST") {
+          requireRole(user,"customer");
+          const changed=await one(db,"UPDATE waitlist_entries SET status='cancelled',updated_at=now() WHERE id=$1 AND user_id=$2 AND status IN ('waiting','offered') RETURNING id",[text(b.id,100),user.id]);
+          if(!changed) fail(404,"Active waitlist entry not found.");
+          await stamp(db,user,"waitlist.cancel",changed.id);
+          return {ok:true};
+        }
+        if (path === "/waitlist/offer" && req.method === "POST") {
+          requireRole(user,"admin");
+          const rawSlot=text(b.startAt,40);
+          if(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(rawSlot)) fail(400,"Choose a valid slot time.");
+          const offeredAt=new Date(`${rawSlot}:00+02:00`);
+          if(!Number.isFinite(+offeredAt)||+offeredAt<Date.now()||+offeredAt>Date.now()+30*86400000) fail(400,"Choose an available future time within 30 days.");
+          const row=await one(db,"UPDATE waitlist_entries SET status='offered',offered_start_at=$1,offered_expires_at=now()+interval '30 minutes',updated_at=now() WHERE id=$2 AND location_id=$3 AND status='waiting' RETURNING id,user_id,preferred_date",[offeredAt,text(b.id,100),user.location_id]);
+          if(!row) fail(409,"That waitlist entry is no longer waiting.");
+          await db.query("INSERT INTO notifications(id,user_id,message) VALUES($1,$2,$3)",[id(),row.user_id,`A wash slot is available for ${new Intl.DateTimeFormat('en-ZA',{dateStyle:'medium',timeStyle:'short',timeZone:'Africa/Johannesburg'}).format(offeredAt)}. Sign in to confirm your booking.`]);
+          await stamp(db,user,"waitlist.offer",row.id,{offeredAt:offeredAt.toISOString()});
+          return {ok:true};
+        }
+        if (path === "/privacy-request" && req.method === "POST") {
+          requireRole(user,"customer");
+          if(!["access","correction","deletion"].includes(b.kind)) fail(400,"Choose a valid privacy request.");
+          const details=typeof b.details === "string" ? b.details.trim().slice(0,1000) : "";
+          if(details.length<8) fail(400,"Add a short description so the team can handle your request.");
+          const request=await one(db,"INSERT INTO privacy_requests(id,user_id,kind,details) VALUES($1,$2,$3,$4) RETURNING id",[id(),user.id,b.kind,details]);
+          await stamp(db,user,"privacy.request",request.id,{kind:b.kind});
+          return {ok:true};
+        }
+        if (path === "/privacy-request/review" && req.method === "POST") {
+          requireRole(user,"admin");
+          if(!["in_review","completed","declined"].includes(b.status)) fail(400,"Choose a valid request status.");
+          const request=await one(db,"UPDATE privacy_requests r SET status=$1,resolution=$2,updated_at=now() FROM profiles p WHERE r.id=$3 AND r.user_id=p.id AND p.location_id=$4 RETURNING r.id,r.user_id",[b.status,typeof b.resolution==="string"?b.resolution.trim().slice(0,1000):null,text(b.id,100),user.location_id]);
+          if(!request) fail(404,"Open privacy request not found.");
+          await db.query("INSERT INTO notifications(id,user_id,message) VALUES($1,$2,$3)",[id(),request.user_id,`Your privacy request has been updated: ${b.status.replace("_"," ")}.`]);
+          await stamp(db,user,"privacy.review",request.id,{status:b.status});
+          return {ok:true};
         }
         if (path === "/notifications/read" && req.method === "POST") {
           await db.query(
@@ -729,6 +1013,23 @@ export function createApp(db: Database, config: Config) {
                 );
               return existing;
             }
+            if (user.role === "customer") {
+              const pending = await one(
+                q,
+                "SELECT count(*)::int AS count FROM bookings WHERE user_id=$1 AND start_at>now() AND status='Booked'",
+                [user.id],
+              );
+              if (pending.count >= 5)
+                fail(
+                  409,
+                  "You already have five upcoming washes. Manage these bookings or contact the wash for a fleet booking.",
+                );
+            }
+            if (b.walkin && b.reward)
+              fail(
+                400,
+                "Customers must redeem rewards through their own account.",
+              );
             let vehicle = await one(
               q,
               "SELECT * FROM vehicles WHERE id=$1 AND user_id=$2",
@@ -789,11 +1090,7 @@ export function createApp(db: Database, config: Config) {
               fail(403, "Demo payments are disabled.");
             if (b.method === "arrival" && !loc.settings.payOnArrival)
               fail(400, "Pay at the wash is disabled.");
-            if (
-              b.method === "online" &&
-              (!config.yocoKey ||
-                (config.yocoKey.startsWith("sk_live_") && !config.livePayments))
-            )
+            if (b.method === "online" && !onlinePaymentEnabled(config))
               fail(503, "Online payments are not enabled.");
             const bid = id(),
               ref = "EF-" + randomBytes(4).toString("hex").toUpperCase(),
@@ -969,8 +1266,10 @@ export function createApp(db: Database, config: Config) {
               requireRole(user, "staff", "admin");
               const next = b.status;
               if (
-                next !== "No-show" &&
-                states[states.indexOf(booking.status) + 1] !== next
+                !states.includes(booking.status) ||
+                typeof next !== "string" ||
+                (next !== "No-show" &&
+                  states[states.indexOf(booking.status) + 1] !== next)
               )
                 fail(409, "That status change is not allowed.");
               if (
@@ -1031,11 +1330,27 @@ export function createApp(db: Database, config: Config) {
             +new Date(booking.hold_until) < Date.now()
           )
             fail(409, "The checkout hold expired. Please book a new slot.");
-          if (
-            !config.yocoKey ||
-            (config.yocoKey.startsWith("sk_live_") && !config.livePayments)
-          )
+          if (!onlinePaymentEnabled(config))
             fail(503, "Online payment is not configured.");
+          if (payfastConfigured(config)) {
+            if (booking.total < 500)
+              fail(400, "PayFast payments must be at least R5.00.");
+            const checkout = createPayFastCheckout(
+              {
+                merchantId: config.payfastMerchantId!,
+                merchantKey: config.payfastMerchantKey!,
+                passphrase: config.payfastPassphrase!,
+                sandbox: !!config.payfastSandbox,
+              },
+              booking,
+              config.origin || url.origin,
+            );
+            await db.query(
+              "INSERT INTO payments(id,booking_id,provider,provider_ref,amount,status,redirect_url) VALUES($1,$2,'payfast',$3,$4,'pending',$5) ON CONFLICT(provider_ref) DO NOTHING",
+              [id(), booking.id, `payfast:${booking.id}`, booking.total, checkout.url],
+            );
+            return checkout;
+          }
           const checkout = await createCheckout(
             config.yocoKey!,
             booking,
@@ -1300,11 +1615,13 @@ export function createApp(db: Database, config: Config) {
         return booking;
       }
     } catch (e: any) {
-      if (e instanceof Failure)
+      if (e instanceof Failure) {
+        if (e.status === 429) responseHeaders["Retry-After"] = "900";
         return Response.json(
           { error: e.message },
           { status: e.status, headers: responseHeaders },
         );
+      }
       console.error("API request failed:", e.code || e.name);
       return Response.json(
         { error: "We could not complete that request. Please try again." },
@@ -1312,6 +1629,18 @@ export function createApp(db: Database, config: Config) {
       );
     }
   };
+}
+function payfastConfigured(config: Config) {
+  return !!(
+    config.payfastMerchantId &&
+    config.payfastMerchantKey &&
+    config.payfastPassphrase
+  );
+}
+function onlinePaymentEnabled(config: Config) {
+  if (payfastConfigured(config)) return !!config.payfastSandbox || !!config.livePayments;
+  return !!config.yocoKey &&
+    (!config.yocoKey.startsWith("sk_live_") || !!config.livePayments);
 }
 async function requestRefund(q: SQL, b: any, reason: string) {
   const p = await one(
