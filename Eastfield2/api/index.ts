@@ -59,6 +59,10 @@ export default {
           origin: process.env.APP_ORIGIN || undefined,
           yocoKey: process.env.YOCO_SECRET_KEY,
           webhookSecret: process.env.YOCO_WEBHOOK_SECRET,
+          payfastMerchantId: process.env.PAYFAST_MERCHANT_ID,
+          payfastMerchantKey: process.env.PAYFAST_MERCHANT_KEY,
+          payfastPassphrase: process.env.PAYFAST_PASSPHRASE,
+          payfastSandbox: process.env.PAYFAST_SANDBOX !== "false",
           livePayments: process.env.LIVE_PAYMENTS === "true",
         });
       }

@@ -27,7 +27,7 @@ The new recovery migration enables RLS on application tables and revokes Supabas
 - APP_MODE=production, LIVE_PAYMENTS=false for initial pay-at-wash testing.
 - RESEND_API_KEY, verified RESET_EMAIL_FROM and exact HTTPS APP_ORIGIN for password reset. Test real delivery before accepting customer accounts. Test harnesses mock email delivery and do not send messages.
 - Verified owner account promoted manually to admin, confirmed prices/hours/contact details and backup/restore procedures.
-- Yoco keys/webhook secret plus provider tests before enabling live payments. No live charges were made.
+- PayFast merchant credentials and sandbox passphrase, a successful sandbox checkout/ITN verification, duplicate-notification check, and a refund reconciliation walkthrough before live payments. Configure `PAYFAST_SANDBOX=true` and `LIVE_PAYMENTS=false` first. Live credentials and a business-approved live test payment remain owner actions. No live charges were made.
 
 WhatsApp, SMS and background push remain unconnected. Ready alerts work while the app is open. Automated payment tests validate the application's handling of signed events, not an actual bank/provider transaction. Local browser emulation is not a physical-device Safari test. No source review can guarantee every security vulnerability has been eliminated.
 

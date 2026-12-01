@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { one, type Database } from "./db.js";
 export const settings = {
-  brand: "Mpho’s Car Wash",
+  brand: "Eastfield Car Wash",
   open: 8,
   close: 17,
   capacity: 3,
@@ -77,7 +77,7 @@ export async function seed(db: Database, demo: boolean) {
       ["demo-customer", "Thabo", "customer"],
       ["demo-other", "Lerato", "customer"],
       ["demo-staff", "Neo", "staff"],
-      ["demo-admin", "Mpho", "admin"],
+      ["demo-admin", "Eastfield Admin", "admin"],
     ])
       await q.query(
         "INSERT INTO profiles(id,location_id,email,name,role) VALUES($1,$2,$3,$4,$5)",

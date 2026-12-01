@@ -84,6 +84,25 @@ async function api(path: string, body?: any) {
     throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
 }
+function continueToCheckout(checkout: Item) {
+  if (checkout.fields && checkout.url) {
+    const form = document.createElement("form");
+    form.method = "POST";
+    form.action = checkout.url;
+    form.style.display = "none";
+    for (const [name, value] of Object.entries(checkout.fields)) {
+      const input = document.createElement("input");
+      input.type = "hidden";
+      input.name = name;
+      input.value = String(value);
+      form.append(input);
+    }
+    document.body.append(form);
+    form.submit();
+    return;
+  }
+  if (checkout.url) window.location.assign(checkout.url);
+}
 function Badge({
   children,
   type = "",
@@ -2231,7 +2250,7 @@ function Booking({
       if (draft.method === "online") {
         try {
           const checkout = await api("/checkout", { id: result.id });
-          if (checkout.url) window.location.assign(checkout.url);
+          continueToCheckout(checkout);
         } catch (e: any) {
           setLocalError(e.message);
         }
@@ -2295,7 +2314,7 @@ function Booking({
             onClick={() =>
               run(async () => {
                 const c = await api("/checkout", { id: success.id });
-                if (c.url) window.location.assign(c.url);
+                continueToCheckout(c);
               }, "")
             }
           >
@@ -2663,8 +2682,8 @@ function Booking({
                       </b>
                       <small>
                         {catalog.onlinePayments
-                          ? "Pay on Yoco’s hosted checkout."
-                          : "Available once the owner connects Yoco."}
+                          ? `Pay securely on ${catalog.paymentProvider}’s hosted checkout.`
+                          : "Available after the business connects its payment account."}
                       </small>
                     </span>
                   </label>
@@ -3335,7 +3354,7 @@ function SettingsForm({
         <h3>Ready when you are.</h3>
         <p>
           Prices, hours and service policies are demonstration defaults. Confirm
-          them with Mpho before accepting real bookings.
+          them with the business before accepting real bookings.
         </p>
         <button disabled={busy}>
           Save business settings <Check size={17} />
@@ -3492,7 +3511,7 @@ function Payments({
                     className="secondary"
                     onClick={() => {
                       const reference = window.prompt(
-                        "After returning the money, enter a cash voucher or external refund reference. Yoco refunds require provider reconciliation.",
+                        "After returning the money in cash or the payment provider dashboard, enter the refund reference. Provider refunds must be reconciled before recording them here.",
                       );
                       if (reference)
                         run(
@@ -3623,7 +3642,7 @@ function Reports({ data }: { data: Item | null }) {
       </div>
       <section className="panel">
         <h3>Collections by payment method</h3>
-        {["cash", "external-card", "yoco", "demo"].map((method) => {
+        {["cash", "external-card", "payfast", "yoco", "demo"].map((method) => {
           const n = payments
             .filter((p: Item) => p.provider === method)
             .reduce((n: number, p: Item) => n + p.amount, 0);

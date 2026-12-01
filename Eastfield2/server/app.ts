@@ -6,12 +6,25 @@ import {
   timingSafeEqual,
 } from "node:crypto";
 import { one, rows, type Database, type SQL } from "./db.js";
-import { createCheckout, verifyWebhook, refundCheckout } from "./payments.js";
+import {
+  createCheckout,
+  verifyWebhook,
+  refundCheckout,
+  createPayFastCheckout,
+  parsePayFastNotification,
+  verifyPayFastSignature,
+  validatePayFastNotification,
+  isPayFastSourceIp,
+} from "./payments.js";
 export type Config = {
   demo: boolean;
   origin?: string;
   yocoKey?: string;
   webhookSecret?: string;
+  payfastMerchantId?: string;
+  payfastMerchantKey?: string;
+  payfastPassphrase?: string;
+  payfastSandbox?: boolean;
   livePayments?: boolean;
   production?: boolean;
   sendReset?: (email: string, token: string) => Promise<void>;
@@ -320,7 +333,8 @@ export function createApp(db: Database, config: Config) {
           : "";
       if (raw.length > (path === "/booking/photo" ? 500000 : 32000))
         fail(413, "Request too large.");
-      if (req.method === "POST" && path !== "/webhook/yoco") {
+      const webhook = path === "/webhook/yoco" || path === "/webhook/payfast";
+      if (req.method === "POST" && !webhook) {
         const origin = req.headers.get("origin");
         if (!origin || origin !== (config.origin || url.origin))
           fail(403, "This request must come from the app.");
@@ -330,7 +344,7 @@ export function createApp(db: Database, config: Config) {
           fail(415, "JSON required.");
       }
       let b: any = {};
-      if (raw && path !== "/webhook/yoco") {
+      if (raw && !webhook) {
         try {
           b = JSON.parse(raw);
           if (!b || typeof b !== "object" || Array.isArray(b))
@@ -342,6 +356,13 @@ export function createApp(db: Database, config: Config) {
       const result = await (async () => {
         if (path === "/catalog" && req.method === "GET") {
           const loc = await location(db);
+          const payfastReady = !!(
+            config.payfastMerchantId &&
+            config.payfastMerchantKey &&
+            config.payfastPassphrase
+          );
+          const yocoReady = !!config.yocoKey;
+          const onlineReady = payfastReady || yocoReady;
           return {
             settings: loc.settings,
             services: await rows(
@@ -353,9 +374,14 @@ export function createApp(db: Database, config: Config) {
             demo: config.demo,
             recoveryEnabled: !!config.sendReset,
             onlinePayments:
-              !!config.yocoKey &&
-              (!config.yocoKey.startsWith("sk_live_") || !!config.livePayments),
-            paymentTest: config.yocoKey?.startsWith("sk_test_") || false,
+              onlineReady &&
+              (!!config.payfastSandbox ||
+                !!config.livePayments ||
+                !!(config.yocoKey && config.yocoKey.startsWith("sk_test_"))),
+            paymentProvider: payfastReady ? "PayFast" : yocoReady ? "Yoco" : "",
+            paymentTest: payfastReady
+              ? !!config.payfastSandbox
+              : config.yocoKey?.startsWith("sk_test_") || false,
             user,
           };
         }
@@ -644,6 +670,49 @@ export function createApp(db: Database, config: Config) {
                 "UPDATE payments SET status='failed' WHERE id=$1 AND status<>'paid'",
                 [payment.id],
               );
+            return { ok: true };
+          });
+        }
+        if (path === "/webhook/payfast" && req.method === "POST") {
+          if (!config.payfastMerchantId || !config.payfastPassphrase)
+            fail(503, "PayFast notifications are not configured.");
+          let fields: Record<string, string>;
+          try {
+            fields = parsePayFastNotification(raw);
+          } catch {
+            fail(400, "Invalid PayFast notification.");
+          }
+          if (!verifyPayFastSignature(fields!, config.payfastPassphrase!))
+            fail(401, "Invalid PayFast signature.");
+          if (!isPayFastSourceIp(clientIp))
+            fail(401, "PayFast notification source is not trusted.");
+          if (fields!.merchant_id !== config.payfastMerchantId)
+            fail(400, "PayFast merchant mismatch.");
+          if (!(await validatePayFastNotification(fields!, !!config.payfastSandbox)))
+            fail(400, "PayFast could not validate this notification.");
+          if (fields!.payment_status !== "COMPLETE")
+            return { ignored: true };
+          const bookingId = fields!.m_payment_id,
+            paymentId = fields!.pf_payment_id;
+          if (!bookingId || !paymentId || !/^\d+(?:\.\d{1,2})?$/.test(fields!.amount_gross || ""))
+            fail(400, "Incomplete PayFast notification.");
+          return db.transaction(async (q) => {
+            const loc = await location(q, true);
+            const eventId = `payfast:${paymentId}`;
+            if (await one(q, "SELECT id FROM webhook_events WHERE id=$1", [eventId]))
+              return { duplicate: true };
+            const payment = await one(
+              q,
+              "SELECT p.*,b.total,b.location_id FROM payments p JOIN bookings b ON b.id=p.booking_id WHERE p.booking_id=$1 AND p.provider='payfast' AND b.location_id=$2 ORDER BY p.created_at DESC LIMIT 1 FOR UPDATE",
+              [bookingId, loc.id],
+            );
+            if (!payment) fail(404, "PayFast booking was not found.");
+            if (Math.round(Number(fields!.amount_gross) * 100) !== payment.amount || payment.amount !== payment.total)
+              fail(400, "PayFast amount mismatch.");
+            await q.query("INSERT INTO webhook_events VALUES($1,$2,now())", [eventId, "payfast.payment_complete"]);
+            if (payment.status === "paid") return { duplicate: true };
+            await q.query("UPDATE payments SET provider_ref=$1 WHERE id=$2", [paymentId, payment.id]);
+            await paid(q, { ...payment, provider_ref: paymentId, status: "pending" });
             return { ok: true };
           });
         }
@@ -1029,11 +1098,7 @@ export function createApp(db: Database, config: Config) {
               fail(403, "Demo payments are disabled.");
             if (b.method === "arrival" && !loc.settings.payOnArrival)
               fail(400, "Pay at the wash is disabled.");
-            if (
-              b.method === "online" &&
-              (!config.yocoKey ||
-                (config.yocoKey.startsWith("sk_live_") && !config.livePayments))
-            )
+            if (b.method === "online" && !onlinePaymentEnabled(config))
               fail(503, "Online payments are not enabled.");
             const bid = id(),
               ref = "EF-" + randomBytes(4).toString("hex").toUpperCase(),
@@ -1273,11 +1338,27 @@ export function createApp(db: Database, config: Config) {
             +new Date(booking.hold_until) < Date.now()
           )
             fail(409, "The checkout hold expired. Please book a new slot.");
-          if (
-            !config.yocoKey ||
-            (config.yocoKey.startsWith("sk_live_") && !config.livePayments)
-          )
+          if (!onlinePaymentEnabled(config))
             fail(503, "Online payment is not configured.");
+          if (payfastConfigured(config)) {
+            if (booking.total < 500)
+              fail(400, "PayFast payments must be at least R5.00.");
+            const checkout = createPayFastCheckout(
+              {
+                merchantId: config.payfastMerchantId!,
+                merchantKey: config.payfastMerchantKey!,
+                passphrase: config.payfastPassphrase!,
+                sandbox: !!config.payfastSandbox,
+              },
+              booking,
+              config.origin || url.origin,
+            );
+            await db.query(
+              "INSERT INTO payments(id,booking_id,provider,provider_ref,amount,status,redirect_url) VALUES($1,$2,'payfast',$3,$4,'pending',$5) ON CONFLICT(provider_ref) DO NOTHING",
+              [id(), booking.id, `payfast:${booking.id}`, booking.total, checkout.url],
+            );
+            return checkout;
+          }
           const checkout = await createCheckout(
             config.yocoKey!,
             booking,
@@ -1556,6 +1637,18 @@ export function createApp(db: Database, config: Config) {
       );
     }
   };
+}
+function payfastConfigured(config: Config) {
+  return !!(
+    config.payfastMerchantId &&
+    config.payfastMerchantKey &&
+    config.payfastPassphrase
+  );
+}
+function onlinePaymentEnabled(config: Config) {
+  if (payfastConfigured(config)) return !!config.payfastSandbox || !!config.livePayments;
+  return !!config.yocoKey &&
+    (!config.yocoKey.startsWith("sk_live_") || !!config.livePayments);
 }
 async function requestRefund(q: SQL, b: any, reason: string) {
   const p = await one(
