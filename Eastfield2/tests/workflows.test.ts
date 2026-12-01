@@ -459,6 +459,12 @@ test("staff status updates become visible to customer and hide financial details
   const queue = (await request("/state", undefined, staff)).body;
   assert.equal(queue.bookings[0].total, undefined);
   assert.equal(queue.payments, undefined);
+  assert.equal(queue.bookings[0].paymentConfirmed, false);
+  await request("/payment/record", { id: b.body.id, method: "cash" }, await auth("admin"));
+  const confirmed = (await request("/state", undefined, staff)).body.bookings[0];
+  assert.equal(confirmed.paymentConfirmed, true);
+  assert.equal(confirmed.payment_status, undefined);
+  assert.equal(confirmed.total, undefined);
   assert.equal(
     (await request("/booking?id=" + b.body.id, undefined, staff)).body.total,
     undefined,
@@ -1154,4 +1160,47 @@ test("WhatsApp service updates require a valid number and remain separately opte
   const state=await request("/state",undefined,customer);
   assert.equal(state.body.user.phone,"0821234567");
   assert.equal(state.body.user.whatsapp_service_updates,true);
+});
+
+test("PayFast sandbox checkout and notifications reconcile one booking once", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const handler = createApp(fixture.db, {
+    demo: true, payfastMerchantId: "10000100", payfastMerchantKey: "test-key",
+    payfastPassphrase: "test-passphrase", payfastSandbox: true,
+  });
+  const call = async (path: string, body: object, cookie: string) => {
+    const response = await handler(new Request("https://test.local/api" + path, {
+      method: "POST", headers: { Origin: "https://test.local", "Content-Type": "application/json", Cookie: cookie },
+      body: JSON.stringify(body),
+    }));
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const customer = await auth();
+  const wash = await call("/bookings", draft({ method: "online" }), customer);
+  const checkout = await call("/checkout", { id: wash.id }, customer);
+  assert.equal(checkout.url, "https://sandbox.payfast.co.za/eng/process");
+  assert.equal(checkout.fields.m_payment_id, wash.id);
+  t.mock.method(globalThis, "fetch", async (url: string) => {
+    assert.equal(url, "https://sandbox.payfast.co.za/eng/query/validate");
+    return new Response("VALID");
+  });
+  const notify = async (status: string) => {
+    const fields = new URLSearchParams({ merchant_id: "10000100", m_payment_id: wash.id,
+      pf_payment_id: "test-receipt", amount_gross: checkout.fields.amount, payment_status: status });
+    fields.set("signature", createHash("md5").update(fields.toString() + "&passphrase=test-passphrase").digest("hex"));
+    const response = await handler(new Request("https://test.local/api/webhook/payfast", {
+      method: "POST", body: fields,
+    }), "197.97.145.150");
+    assert.equal(response.status, 200);
+    return response.json();
+  };
+  const paymentState = async () => (await fixture.db.query(
+    "SELECT payment_status FROM bookings WHERE id=$1", [wash.id])).rows[0].payment_status;
+  await notify("CANCELLED");
+  assert.equal(await paymentState(), "unpaid");
+  await notify("COMPLETE");
+  assert.equal(await paymentState(), "paid");
+  assert.deepEqual(await notify("COMPLETE"), { duplicate: true });
+  assert.equal((await fixture.db.query("SELECT count(*)::int AS n FROM webhook_events")).rows[0].n, 1);
 });

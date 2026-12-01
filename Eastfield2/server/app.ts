@@ -356,13 +356,8 @@ export function createApp(db: Database, config: Config) {
       const result = await (async () => {
         if (path === "/catalog" && req.method === "GET") {
           const loc = await location(db);
-          const payfastReady = !!(
-            config.payfastMerchantId &&
-            config.payfastMerchantKey &&
-            config.payfastPassphrase
-          );
+          const payfastReady = payfastConfigured(config);
           const yocoReady = !!config.yocoKey;
-          const onlineReady = payfastReady || yocoReady;
           return {
             settings: loc.settings,
             services: await rows(
@@ -373,11 +368,7 @@ export function createApp(db: Database, config: Config) {
             ),
             demo: config.demo,
             recoveryEnabled: !!config.sendReset,
-            onlinePayments:
-              onlineReady &&
-              (!!config.payfastSandbox ||
-                !!config.livePayments ||
-                !!(config.yocoKey && config.yocoKey.startsWith("sk_test_"))),
+            onlinePayments: onlinePaymentEnabled(config),
             paymentProvider: payfastReady ? "PayFast" : yocoReady ? "Yoco" : "",
             paymentTest: payfastReady
               ? !!config.payfastSandbox
@@ -816,6 +807,7 @@ export function createApp(db: Database, config: Config) {
           );
           if (user.role === "staff")
             for (const item of bookings) {
+              item.paymentConfirmed = item.payment_status === "paid";
               delete item.total;
               delete item.payment_status;
               delete item.request_hash;

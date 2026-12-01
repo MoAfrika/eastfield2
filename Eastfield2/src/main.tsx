@@ -3018,6 +3018,9 @@ function Queue({
               <p>
                 {b.service_name} · {b.duration} min
               </p>
+              {(b.paymentConfirmed === true || b.payment_status === "paid") && (
+                <Badge type="green">Payment confirmed</Badge>
+              )}
               <div className="queue-customer">
                 <UserRound size={15} />
                 {b.customer_name}
