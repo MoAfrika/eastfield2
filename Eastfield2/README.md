@@ -1,3 +1,5 @@
+> Release update: security fixes and mobile improvements are included. Read LAUNCH_REVIEW.md before deploying.
+
 # Eastfield Car Wash — Vercel edition
 
 Includes bookings, queue estimates, ready alerts, private wash photos, repeat bookings, referral vouchers, rotating theme-specific logos, and one free wash after ten completed, paid washes. Free rewards cover the selected service and SUV surcharge; extras remain chargeable. Free reward washes do not earn stamps.
@@ -16,7 +18,7 @@ Includes bookings, queue estimates, ready alerts, private wash photos, repeat bo
 4. Add `DATABASE_URL` as a secret to the Vercel project. Use separate databases for preview and production. Configure `APP_MODE=production`, `LIVE_PAYMENTS=false`. Set `APP_ORIGIN` to the exact site origin (scheme and host), or omit it to validate against each request's origin.
 5. In a trusted local terminal or migration job with DATABASE_URL set securely, run `npm run db:migrate` once before opening the application. The migration command creates the schema, records migration checksums and seeds the real service defaults with no demo users. It is idempotent and does not run automatically on a Vercel build.
 6. Deploy. The included `vercel.json` routes `/api/*` to the PostgreSQL-backed Vercel Function and other paths to the React app.
-7. Confirm business prices and hours, register the owner's account, and have a trusted database administrator assign only that verified account the admin role. All public signups remain customers. Account recovery must be added before customer launch.
+7. Confirm business prices and hours, register the owner's account, and have a trusted database administrator assign only that verified account the admin role. All public signups remain customers. Password recovery is implemented; configure and verify email delivery before customer launch. See LAUNCH_REVIEW.md.
 8. To enable online payments, set server-only `YOCO_SECRET_KEY`, `YOCO_WEBHOOK_SECRET`, configure Yoco's webhook to `/api/webhook/yoco`, and enable `LIVE_PAYMENTS` only after testing.
 
 Vercel's free Hobby plan is for personal, non-commercial use. Use a suitable commercial plan for the live car-wash business. PostgreSQL has its own provider terms and usage limits.
@@ -27,6 +29,6 @@ Do not point the fresh-schema migration command at an existing application datab
 
 ## Verification
 
-Run `npm run build` and `npm test`. The suite covers authorisation, private photos, queue summaries, referral vouchers, payment/refund verification and the ten-wash free reward. Live Vercel deployment, cloud database connections and browser visual checks are not yet verified.
+Run `npm run build` and `npm test`. The suite covers authorisation, private photos, queue summaries, referral vouchers, payment/refund verification and the ten-wash free reward. Cloud database connections and external delivery/payment services require live-environment verification. See LAUNCH_REVIEW.md for the deployment settings and limits.
 
 Ready notifications work in the open app. Optional desktop notifications require browser permission and an open app. WhatsApp, SMS and background push are not connected.

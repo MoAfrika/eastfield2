@@ -8,6 +8,7 @@ export function CustomerFeatures({
   api,
   refresh,
   repeat,
+  services,
 }: {
   page: string;
   user: Item | null;
@@ -15,6 +16,7 @@ export function CustomerFeatures({
   api: Api;
   refresh: () => Promise<void>;
   repeat: (b: Item) => void;
+  services: Item[];
 }) {
   const [queue, setQueue] = useState<Item | null>(null);
   const [error, setError] = useState("");
@@ -24,6 +26,8 @@ export function CustomerFeatures({
   const [photos, setPhotos] = useState<Item[]>([]);
   const [busy, setBusy] = useState(false);
   const [alerts, setAlerts] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<any>(null);
+  const [installable, setInstallable] = useState(false);
   const seen = useRef(new Set<string>());
   const photoRequest = useRef(0);
   const washes: Item[] = data?.bookings || [];
@@ -36,6 +40,20 @@ export function CustomerFeatures({
     setPhotos([]);
     setAlerts(false);
   }, [user?.id]);
+  useEffect(() => {
+    const handler = (event: Event) => {
+      event.preventDefault();
+      setInstallPrompt(event);
+      setInstallable(true);
+    };
+    const installed = () => { setInstallable(false); setInstallPrompt(null); };
+    window.addEventListener("beforeinstallprompt", handler);
+    window.addEventListener("appinstalled", installed);
+    return () => {
+      window.removeEventListener("beforeinstallprompt", handler);
+      window.removeEventListener("appinstalled", installed);
+    };
+  }, []);
   useEffect(() => {
     if (page !== "home") return;
     let live = true;
@@ -155,6 +173,41 @@ export function CustomerFeatures({
               Book my usual · {latest.service_name}
             </button>
           )}
+        </section>
+      )}
+      {installable && ["home", "account"].includes(page) && (
+        <section className="panel feature-panel install-card">
+          <h3>Keep Eastfield on your phone</h3>
+          <p>Add the app to your home screen for a faster, full-screen booking experience. Push alerts are not active yet.</p>
+          <button className="secondary" onClick={() => act(async () => {
+            const prompt = installPrompt;
+            if (!prompt) return;
+            await prompt.prompt();
+            await prompt.userChoice;
+            setInstallPrompt(null);
+            setInstallable(false);
+          })}>Add app to home screen</button>
+        </section>
+      )}
+      {user?.role === "customer" && page === "waitlist" && (
+        <section className="panel feature-panel">
+          <h2>Cancellation waitlist</h2>
+          <p>Choose a service and date. If a suitable slot opens, Eastfield can send you an in-app offer. Offers are not reservations; confirm by booking before they expire.</p>
+          <form onSubmit={(e) => { e.preventDefault(); const f = new FormData(e.currentTarget); act(async () => { await api("/waitlist", { serviceId:f.get("serviceId"), date:f.get("date") }); await refresh(); setMessage("You are on the waitlist. We will notify you here if a slot opens."); }); }}>
+            <label>Wash service<select name="serviceId" required defaultValue=""><option value="" disabled>Choose a service</option>{services.filter(s=>s.active&&!s.extra).map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>
+            <label>Preferred date<input name="date" type="date" min={new Date().toISOString().slice(0,10)} max={new Date(Date.now()+30*86400000).toISOString().slice(0,10)} required /></label>
+            <button disabled={busy}>Join waitlist</button>
+          </form>
+          <h3>Your requests</h3>
+          {(data?.waitlist || []).length ? data?.waitlist?.map((entry:Item)=><article className="waitlist-entry" key={entry.id}><b>{entry.service_name}</b><span>{entry.preferred_date} · {entry.status.replace("_"," ")}</span>{entry.status === "offered" && <p role="status">A slot is available for {entry.offered_start_at ? new Date(entry.offered_start_at).toLocaleString("en-ZA",{timeZone:"Africa/Johannesburg"}) : "your chosen date"}. This offer expires {entry.offered_expires_at ? new Date(entry.offered_expires_at).toLocaleTimeString("en-ZA",{timeZone:"Africa/Johannesburg"}) : "soon"}; book now to confirm.</p>}{["waiting","offered"].includes(entry.status)&&<button className="text-button danger" onClick={()=>act(async()=>{await api("/waitlist/cancel",{id:entry.id});await refresh();})}>Cancel request</button>}</article>):<p className="muted">No active waitlist requests.</p>}
+        </section>
+      )}
+      {user?.role === "staff" && page === "competition" && (
+        <section className="panel feature-panel">
+          <h2>Your Wash Champion progress</h2>
+          <p>Your private provisional score is based on completed paid washes assigned to you and verified customer ratings during November.</p>
+          <div className="metric-grid three"><div className="metric"><span>Your score</span><strong>{Number(data?.champion?.score||0).toFixed(1)} / 100</strong></div><div className="metric"><span>Verified washes</span><strong>{data?.champion?.washes||0}</strong></div><div className="metric"><span>Average rating</span><strong>{data?.champion?.ratings ? `${Number(data.champion.average_rating).toFixed(2)} / 5` : "No ratings yet"}</strong></div></div>
+          <p className="small muted">Only you and authorised administrators can see this individual score. Final standings remain provisional until the audit closes.</p>
         </section>
       )}
       {customer && (

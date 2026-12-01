@@ -912,3 +912,246 @@ test("ten paid washes redeem a free selected wash including SUV surcharge; only 
   );
   assert.equal((await request("/state", undefined, customer)).body.balance, 0);
 });
+
+test("recovery tokens are hashed, single-use, expire and revoke existing sessions", async () => {
+  const sent: { email: string; token: string }[] = [];
+  const recovery = createApp(fixture.db, {
+    demo: false,
+    origin,
+    sendReset: async (email, token) => {
+      sent.push({ email, token });
+    },
+  });
+  const email = randomUUID() + "@example.test";
+  const signup = await request(
+    "/auth/signup",
+    { email, name: "Recovery test", password: "original-password-123" },
+    "",
+    recovery,
+  );
+  assert.equal(signup.status, 200);
+  const known = await request("/auth/forgot", { email }, "", recovery);
+  const unknown = await request(
+    "/auth/forgot",
+    { email: "absent@example.test" },
+    "",
+    recovery,
+  );
+  assert.deepEqual(known.body, unknown.body);
+  assert.equal(sent.length, 1);
+  const token = sent[0].token;
+  const stored = (
+    await fixture.db.query(
+      "SELECT token_hash FROM password_resets WHERE user_id=$1",
+      [signup.body.user.id],
+    )
+  ).rows[0];
+  assert.notEqual(stored.token_hash, token);
+  assert.equal(
+    (await request("/auth/reset", { token, password: "short" }, "", recovery))
+      .status,
+    400,
+  );
+  const attempts = await Promise.all(
+    [1, 2].map(() =>
+      request(
+        "/auth/reset",
+        { token, password: "new-password-123456" },
+        "",
+        recovery,
+      ),
+    ),
+  );
+  assert.deepEqual(attempts.map((r) => r.status).sort(), [200, 400]);
+  assert.equal(
+    (await request("/state", undefined, signup.cookie, recovery)).status,
+    401,
+  );
+  assert.equal(
+    (
+      await request(
+        "/auth/login",
+        { email, password: "original-password-123" },
+        "",
+        recovery,
+      )
+    ).status,
+    401,
+  );
+  assert.equal(
+    (
+      await request(
+        "/auth/login",
+        { email, password: "new-password-123456" },
+        "",
+        recovery,
+      )
+    ).status,
+    200,
+  );
+  await request("/auth/forgot", { email }, "", recovery);
+  await fixture.db.query(
+    "UPDATE password_resets SET expires_at=now()-interval '1 minute'",
+  );
+  assert.equal(
+    (
+      await request(
+        "/auth/reset",
+        { token: sent[1].token, password: "another-password-123" },
+        "",
+        recovery,
+      )
+    ).status,
+    400,
+  );
+});
+
+test("recovery is unavailable without delivery and per-account requests are throttled", async () => {
+  assert.equal(
+    (await request("/auth/forgot", { email: "nobody@example.test" })).status,
+    503,
+  );
+  const handler = createApp(fixture.db, {
+    demo: false,
+    origin,
+    sendReset: async () => {},
+  });
+  for (let i = 0; i < 3; i++)
+    assert.equal(
+      (
+        await request(
+          "/auth/forgot",
+          { email: "unknown@example.test" },
+          "",
+          handler,
+        )
+      ).status,
+      200,
+    );
+  assert.equal(
+    (
+      await request(
+        "/auth/forgot",
+        { email: "unknown@example.test" },
+        "",
+        handler,
+      )
+    ).status,
+    429,
+  );
+});
+
+test("invalid JSON structures, methods, oversized byte bodies and extras are rejected", async () => {
+  for (const body of [null, [], "string", 123])
+    assert.equal((await request("/auth/login", body)).status, 400);
+  const method = await app(
+    new Request(origin + "/api/catalog", { method: "DELETE" }),
+  );
+  assert.equal(method.status, 405);
+  assert.equal(method.headers.get("allow"), "GET, POST");
+  assert.equal(
+    (await request("/auth/login", { email: "é".repeat(17000) })).status,
+    413,
+  );
+  const b = await booking({ extras: { bad: true } });
+  assert.equal(b.status, 400);
+  const invalidNumber = await request(
+    "/service",
+    { name: "Invalid", description: "Test", price: false, duration: 15 },
+    await auth("admin"),
+  );
+  assert.equal(invalidNumber.status, 400);
+});
+
+test("trusted client IP throttles credential attacks across changing email addresses", async () => {
+  const handler = createApp(fixture.db, { demo: false, origin });
+  await fixture.db.query("INSERT INTO rate_limits VALUES($1,60,now())", [
+    "auth-ip:" +
+      (await import("node:crypto"))
+        .createHash("sha256")
+        .update("192.0.2.7")
+        .digest("hex"),
+  ]);
+  const response = await handler(
+    new Request(origin + "/api/auth/login", {
+      method: "POST",
+      headers: { Origin: origin, "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "new@example.test", password: "whatever" }),
+    }),
+    "192.0.2.7",
+  );
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get("retry-after"), "900");
+});
+
+test("cancelled and expired bookings cannot be resurrected through status updates", async () => {
+  const b = await booking();
+  const owner = await auth("admin");
+  for (const status of ["Cancelled", "Expired", "No-show", "Completed"]) {
+    await fixture.db.query("UPDATE bookings SET status=$1 WHERE id=$2", [
+      status,
+      b.body.id,
+    ]);
+    assert.equal(
+      (
+        await request(
+          "/booking/action",
+          { id: b.body.id, action: "status", status: "Booked" },
+          owner,
+        )
+      ).status,
+      409,
+    );
+  }
+});
+
+test("customers cannot hoard more than five future bookings", async () => {
+  const cookie = await auth();
+  for (let i = 0; i < 5; i++) {
+    const b = await booking(
+      { start: tomorrow() + `T${String(8 + i).padStart(2, "0")}:00:00+02:00` },
+      cookie,
+    );
+    assert.equal(b.status, 200);
+  }
+  assert.equal(
+    (await booking({ start: tomorrow() + "T14:00:00+02:00" }, cookie)).status,
+    409,
+  );
+});
+
+test("waitlist is private, duplicate safe, and customers can cancel their own request", async () => {
+  const customer = await auth();
+  const joined = await request("/waitlist", { serviceId: "exterior", date: tomorrow() }, customer);
+  assert.equal(joined.status, 200);
+  assert.equal((await request("/waitlist", { serviceId: "exterior", date: tomorrow() }, customer)).status, 409);
+  const state = await request("/state", undefined, customer);
+  assert.equal(state.status, 200);
+  const entry = state.body.waitlist[0];
+  assert.equal(entry.service_name, "Exterior wash");
+  const other = await auth("staff");
+  assert.equal((await request("/waitlist/cancel", { id: entry.id }, other)).status, 403);
+  assert.equal((await request("/waitlist/cancel", { id: entry.id }, customer)).status, 200);
+});
+
+test("privacy requests require an account and only admins can resolve them", async () => {
+  const customer = await auth();
+  assert.equal((await request("/privacy-request", {kind:"deletion",details:"Please delete my account."}, customer)).status, 200);
+  const state = await request("/state", undefined, customer);
+  const entry = state.body.privacyRequests[0];
+  assert.equal(entry.kind,"deletion");
+  assert.equal((await request("/privacy-request/review",{id:entry.id,status:"completed",resolution:"Reviewed"},customer)).status,403);
+  const admin=await auth("admin");
+  assert.equal((await request("/privacy-request/review",{id:entry.id,status:"in_review",resolution:"Identity check"},admin)).status,200);
+  assert.equal((await request("/privacy-request/review",{id:entry.id,status:"completed",resolution:"Processed"},admin)).status,200);
+});
+
+test("WhatsApp service updates require a valid number and remain separately opted in", async () => {
+  const customer=await auth();
+  assert.equal((await request("/profile",{name:"Customer",phone:"",whatsappServiceUpdates:true},customer)).status,400);
+  assert.equal((await request("/profile",{name:"Customer",phone:"bad-number",whatsappServiceUpdates:true},customer)).status,400);
+  assert.equal((await request("/profile",{name:"Customer",phone:"082 123 4567",whatsappServiceUpdates:true},customer)).status,200);
+  const state=await request("/state",undefined,customer);
+  assert.equal(state.body.user.phone,"0821234567");
+  assert.equal(state.body.user.whatsapp_service_updates,true);
+});

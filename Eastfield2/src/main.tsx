@@ -75,7 +75,11 @@ async function api(path: string, body?: any) {
     headers: body === undefined ? {} : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
-  const data = await response.json();
+  const data = await response.json().catch(() => {
+    throw new Error(
+      "The service is temporarily unavailable. Please try again shortly.",
+    );
+  });
   if (!response.ok)
     throw new Error(data.error || "Something went wrong. Please try again.");
   return data;
@@ -149,9 +153,18 @@ function App() {
     } | null>(null),
     [mobile, setMobile] = useState(false),
     [offline, setOffline] = useState(!navigator.onLine),
-    [auth, setAuth] = useState(false),
+    [auth, setAuth] = useState(() =>
+      window.location.hash.startsWith("#reset="),
+    ),
     [selected, setSelected] = useState("signature"),
     [reschedule, setReschedule] = useState<Item | null>(null);
+  useEffect(() => {
+    const openRecovery = () => {
+      if (window.location.hash.startsWith("#reset=")) setAuth(true);
+    };
+    window.addEventListener("hashchange", openRecovery);
+    return () => window.removeEventListener("hashchange", openRecovery);
+  }, []);
   const refresh = useCallback(async () => {
     const c = await api("/catalog");
     setCatalog(c);
@@ -209,6 +222,8 @@ function App() {
         }
       }
     };
+    const oldOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
     const old = document.activeElement as HTMLElement;
     requestAnimationFrame(() =>
       document
@@ -217,6 +232,7 @@ function App() {
     );
     document.addEventListener("keydown", listener);
     return () => {
+      document.body.style.overflow = oldOverflow;
       document.removeEventListener("keydown", listener);
       old?.focus();
     };
@@ -421,6 +437,7 @@ function App() {
         ["services", "Services", Droplets],
         ["payments", "Payments", CreditCard],
         ["reports", "Reports", BarChart3],
+        ["events", "Events & competition", Sparkles],
         ["team", "Customers & team", Users],
         ["settings", "Business settings", Settings2],
       ]
@@ -428,13 +445,16 @@ function App() {
       ? [
           ["queue", "Today’s queue", ListOrdered],
           ["book", "Add walk-in", Plus],
+          ["competition", "Wash Champion", Sparkles],
           ["account", "My account", UserRound],
         ]
       : [
           ["home", "Home", LayoutDashboard],
+          ["competition", "Wash Champion", Sparkles],
           ["book", "Book a wash", CalendarDays],
           ["washes", "My washes", Car],
-          ["rewards", "Rewards", Gift],
+          ["rewards", "Affiliate & rewards", Gift],
+          ["waitlist", "Cancellation waitlist", Clock3],
           ["account", "My account", UserRound],
         ];
   if (!catalog)
@@ -631,14 +651,17 @@ function App() {
               </button>
             </div>
           )}
-          <CustomerFeatures
-            page={page}
-            user={user}
-            data={data}
-            api={api}
-            refresh={refresh}
-            repeat={repeatBooking}
-          />
+          {page !== "home" && (page !== "competition" || staff) && (
+            <CustomerFeatures
+              page={page}
+              user={user}
+              data={data}
+              api={api}
+              refresh={refresh}
+              repeat={repeatBooking}
+              services={catalog?.services || []}
+            />
+          )}
           {page === "home" && (
             <>
               <div className="page-heading">
@@ -657,21 +680,34 @@ function App() {
                   {dateLabel(Date.now())}
                 </div>
               </div>
+              <section className="competition-promo" aria-labelledby="competition-promo-title">
+                <div className="competition-promo-copy">
+                  <span className="competition-promo-kicker">
+                    <Sparkles size={15} aria-hidden="true" /> NOVEMBER TEAM CHALLENGE
+                  </span>
+                  <h2 id="competition-promo-title">Who will be Eastfield’s 2026 Wash Champion?</h2>
+                  <p>Outstanding care is in the running for a <strong>R3,000 prize</strong>. The winner will be confirmed before December.</p>
+                </div>
+                <div className="competition-promo-action">
+                  <span className="competition-prize-label">THE PRIZE</span>
+                  <strong className="competition-prize">R3,000</strong>
+                  <button className="competition-promo-button" onClick={() => navigate("competition")}>
+                    Explore the competition <ArrowRight size={17} />
+                  </button>
+                </div>
+              </section>
               <section className="hero">
                 <div className="hero-content">
                   <span className="hero-kicker">
                     <span />A LITTLE CARE GOES A LONG WAY
                   </span>
                   <h2>
-                    That fresh-car
-                    <br />
-                    feeling, on your
-                    <br />
+                    That fresh-car <br />
+                    feeling, on your <br />
                     <em>schedule.</em>
                   </h2>
                   <p>
-                    Choose your wash. Pick your time.
-                    <br />
+                    Choose your wash. Pick your time. <br />
                     We’ll take care of the rest.
                   </p>
                   <button onClick={() => book()}>
@@ -691,8 +727,7 @@ function App() {
                   <div className="hero-tag">
                     <Sparkles size={17} />
                     <span>
-                      FRESH LOOK.
-                      <br />
+                      FRESH LOOK. <br />
                       <b>FRESH START.</b>
                     </span>
                   </div>
@@ -702,6 +737,15 @@ function App() {
                   <div className="art-lines" />
                 </div>
               </section>
+              <CustomerFeatures
+                page={page}
+                user={user}
+                data={data}
+                api={api}
+                refresh={refresh}
+                repeat={repeatBooking}
+                services={catalog?.services || []}
+              />
               <div className="home-bottom">
                 <section>
                   <div className="section-heading">
@@ -789,6 +833,46 @@ function App() {
                   Meet your rewards <ArrowUpRight size={18} />
                 </button>
               </div>
+            </>
+          )}
+          {page === "competition" && (
+            <>
+              <Heading
+                eyebrow="NOVEMBER 2026 · EASTFIELD TEAM CHALLENGE"
+                title="Meet the Wash Champion."
+                subtitle="We’re recognising consistent quality, customer care and verified work across the Eastfield wash team."
+              />
+              <section className="competition-public-hero">
+                <div>
+                  <span className="competition-promo-kicker"><Sparkles size={15} aria-hidden="true" /> THE 2026 WASH CHAMPION</span>
+                  <h2>Great care deserves a bright spotlight.</h2>
+                  <p>The competition runs from 1 to 30 November 2026. The verified winner will be confirmed and the R3,000 prize awarded before December.</p>
+                </div>
+                <div className="competition-public-prize"><span>WINNING PRIZE</span><strong>R3,000</strong><small>Winner confirmed before December</small></div>
+              </section>
+              <section className="competition-public-grid" aria-label="Competition details">
+                <article className="panel">
+                  <span className="eyebrow">HOW SCORING WORKS</span>
+                  <h2>Quality first. Work verified.</h2>
+                  <ul>
+                    <li><b>Customer care · 60 points.</b> Average rating from verified post-wash reviews, scaled to 60. One review per completed booking.</li>
+                    <li><b>Verified washes · 40 points.</b> Completed, paid washes assigned to the team member, scaled against the highest eligible total.</li>
+                    <li><b>Final score · 100 points.</b> The two scores are combined. Ties go to the higher average rating, then more verified washes. If still tied, the owner will publish a witnessed draw and its result.</li>
+                  </ul>
+                </article>
+                <article className="panel">
+                  <span className="eyebrow">WHO CAN WIN</span>
+                  <h2>Fair rules for every entrant.</h2>
+                  <ul>
+                    <li>Open to active Eastfield wash staff assigned to eligible bookings during November 2026. Customers and the owner are not entrants.</li>
+                    <li>Cancelled, unpaid, refunded, duplicate and test bookings do not count. Walk-ins count only when a staff assignment is recorded.</li>
+                    <li>Reviews must come from the booking customer. Self-reviews, review pressure and changing assignments to influence results are prohibited.</li>
+                    <li>The owner audits booking and payment records. Any adjustment must have a recorded reason; staff may appeal before the prize is awarded.</li>
+                    <li>Results remain provisional until the audit closes. The winner is notified privately and announced only with their consent.</li>
+                  </ul>
+                </article>
+              </section>
+              <p className="competition-public-note">No paid votes, popularity contest or customer purchase is required to determine the winner. The official standings are reviewed against verified booking records before the prize is awarded.</p>
             </>
           )}
           {page === "book" && (
@@ -964,6 +1048,8 @@ function App() {
                           api("/profile", {
                             name: f.get("name"),
                             marketingConsent: f.get("marketing") === "on",
+                            phone: f.get("phone"),
+                            whatsappServiceUpdates: f.get("whatsappUpdates") === "on",
                           }),
                         );
                       }}
@@ -976,6 +1062,7 @@ function App() {
                         Email
                         <input value={user.email} disabled />
                       </label>
+                      <label>Mobile number<input name="phone" type="tel" autoComplete="tel" placeholder="e.g. 082 123 4567" defaultValue={user.phone || ""} /></label>
                       <label className="checkbox">
                         <input
                           type="checkbox"
@@ -984,9 +1071,9 @@ function App() {
                         />{" "}
                         I’d like offers when marketing delivery is enabled.
                       </label>
+                      <label className="checkbox"><input type="checkbox" name="whatsappUpdates" defaultChecked={user.whatsapp_service_updates} /> Send essential booking updates to me on WhatsApp when available.</label>
                       <p className="small muted">
-                        Service updates appear in the app. External messages are
-                        not configured.
+                        WhatsApp delivery is not connected yet. Your opt-in is stored securely and will not trigger messages until a provider is activated.
                       </p>
                       <button disabled={busy}>Save details</button>
                     </form>
@@ -1051,10 +1138,13 @@ function App() {
                       service updates. Marketing consent is separate and
                       optional.
                     </p>
-                    <p>
-                      For corrections or account deletion, contact the business.
-                      Financial records may need to be retained.
-                    </p>
+                    <p>Submit a request to access, correct or delete your account information. Deletion requests are reviewed because some transaction records may need to be retained.</p>
+                    <form onSubmit={(e)=>{e.preventDefault();const form=e.currentTarget;const f=new FormData(form);run(async()=>{await api("/privacy-request",{kind:f.get("kind"),details:f.get("details")});await refresh();form.reset();},"Privacy request submitted");}}>
+                      <label>Request type<select name="kind"><option value="access">Access my information</option><option value="correction">Correct my information</option><option value="deletion">Request account deletion</option></select></label>
+                      <label>Details<textarea name="details" minLength={8} maxLength={1000} required placeholder="Tell us what you need help with." /></label>
+                      <button disabled={busy}>Submit privacy request</button>
+                    </form>
+                    {(data?.privacyRequests||[]).map((r:Item)=><p key={r.id} className="small">Request {r.kind} · <b>{r.status.replace("_"," ")}</b>{r.resolution ? ` · ${r.resolution}` : ""}</p>)}
                     {catalog.settings.phone ? (
                       <a
                         className="button secondary"
@@ -1410,6 +1500,58 @@ function App() {
                 subtitle="Collections and completed refunds, grouped by actual transaction dates in South African time."
               />
               <Reports data={data} />
+              <section className="panel operations-panel">
+                <h2>Cancellation waitlist</h2>
+                {(data?.waitlist||[]).length ? data?.waitlist?.map((entry:Item)=><div className="waitlist-entry" key={entry.id}><b>{entry.customer_name} · {entry.service_name}</b><span>{entry.preferred_date} · {entry.status}{entry.phone?` · ${entry.phone}`:""}</span>{entry.status==="waiting"&&<form onSubmit={(e)=>{e.preventDefault();const f=new FormData(e.currentTarget);run(async()=>{await api("/waitlist/offer",{id:entry.id,startAt:f.get("startAt")});await refresh();},"Slot offer sent in app");}}><label>Offer a slot<input type="datetime-local" name="startAt" required /></label><button disabled={busy}>Offer slot</button></form>}{entry.status==="offered"&&<p className="small muted">Offer sent. It expires after 30 minutes; booking still needs to be confirmed.</p>}</div>):<p className="muted">No active waitlist requests.</p>}
+              </section>
+            </>
+          )}
+          {page === "events" && admin && (
+            <>
+              <Heading
+                eyebrow="EASTFIELD EVENTS PORTAL"
+                title="The 2026 Wash Champion."
+                subtitle="A fair, evidence-led team challenge. Competition runs through 30 November 2026; the R3,000 prize is awarded before December."
+              />
+              <section className="panel competition-hero">
+                <span className="eyebrow">THE PRIZE</span>
+                <h2>R3,000 for outstanding wash care</h2>
+                <p>Ranked from verified work and customer feedback. No popularity contest, paid votes or self-votes.</p>
+              </section>
+              <section className="panel competition-rules">
+                <h2>How the champion is chosen</h2>
+                <ol>
+                  <li><b>Customer care · 60 points.</b> Average verified post-wash customer rating, scaled to 60. Only one review per completed booking counts; ratings are tied to the assigned washer.</li>
+                  <li><b>Verified washes · 40 points.</b> Completed, paid washes assigned to the staff member, scaled against the highest eligible total in the competition period.</li>
+                  <li><b>Final score.</b> Quality points plus wash-volume points, out of 100. A tie is broken by the higher customer rating, then more verified washes. If still tied, the owner publishes a witnessed draw and its result.</li>
+                </ol>
+                <h3>Competition terms</h3>
+                <ul>
+                  <li>Open to active Eastfield wash staff assigned to eligible bookings between 1 and 30 November 2026. The owner and customers are not entrants.</li>
+                  <li>Only completed, paid washes in the live booking system count. Cancelled, unpaid, refunded, duplicate, test and walk-in jobs without a recorded staff assignment are excluded.</li>
+                  <li>Ratings must come from the customer account that made the booking. One rating per booking; staff must not solicit a particular score, review themselves or alter booking assignments to influence standings.</li>
+                  <li>The owner will review assignment and payment records before confirming the winner. Suspected manipulation is investigated against the audit trail; affected entries can be removed with a recorded reason and staff may appeal before the prize is awarded.</li>
+                  <li>Standings are provisional until the audit closes. The winner is notified privately and announced only with their consent. Prize payment is R3,000, with no purchase or customer vote required.</li>
+                </ul>
+                <p className="small muted">The portal currently calculates from existing assignment, payment, completion and review records. It shows no fabricated results; entries without a recorded assignment or review cannot earn the related points.</p>
+              </section>
+              <section className="panel">
+                <h2>Current verified standings</h2>
+                {(() => {
+                  const entrants = new Map<string, any>();
+                  (data?.bookings || []).filter((b: Item) => b.assigned_to && b.status === "Completed" && b.payment_status === "paid" && b.start_at >= "2026-11-01" && b.start_at < "2026-12-01").forEach((b: Item) => {
+                    const e = entrants.get(b.assigned_to) || {name:b.assigned_name || `Team member ${b.assigned_to.slice(0,6)}`, washes:0, rating:0, rated:0};
+                    e.washes++;
+                    if (b.rating) { e.rating += Number(b.rating); e.rated++; }
+                    entrants.set(b.assigned_to,e);
+                  });
+                  const list = [...entrants.values()];
+                  const max = Math.max(1,...list.map(e=>e.washes));
+                  list.forEach(e=>{e.average=e.rated?e.rating/e.rated:0;e.score=(e.average/5*60)+(e.washes/max*40);});
+                  list.sort((a,b)=>b.score-a.score||b.average-a.average||b.washes-a.washes||a.name.localeCompare(b.name));
+                  return list.length ? <div className="table-wrap"><table><thead><tr><th>Rank</th><th>Washer</th><th>Score</th><th>Verified washes</th><th>Average rating</th></tr></thead><tbody>{list.map((e,i)=><tr key={e.name}><td>{i+1}</td><td>{e.name}</td><td>{e.score.toFixed(1)} / 100</td><td>{e.washes}</td><td>{e.rated?`${e.average.toFixed(2)} / 5 (${e.rated})`:"No rated washes yet"}</td></tr>)}</tbody></table></div> : <p>No eligible completed, paid washes with a staff assignment are recorded yet.</p>;
+                })()}
+              </section>
             </>
           )}
           {page === "team" && admin && (
@@ -1419,6 +1561,10 @@ function App() {
                 title="Customers & team."
                 subtitle="Roles are enforced by the server. Changing a role revokes that person’s active sessions."
               />
+              <section className="panel privacy-admin-panel">
+                <h2>Privacy requests</h2>
+                {(data?.privacyRequests||[]).length ? data?.privacyRequests?.map((r:Item)=><div className="waitlist-entry" key={r.id}><b>{r.customer_name} · {r.kind}</b><span>{r.email} · {new Date(r.created_at).toLocaleDateString("en-ZA")}</span><p>{r.details}</p><label>Staff note<input id={`privacy-${r.id}`} maxLength={1000} placeholder="Resolution note" /></label><div className="button-row"><button className="secondary" disabled={busy} onClick={()=>run(async()=>{await api("/privacy-request/review",{id:r.id,status:"in_review",resolution:(document.getElementById(`privacy-${r.id}`) as HTMLInputElement)?.value});await refresh();},"Request marked in review")}>Mark in review</button><button disabled={busy} onClick={()=>run(async()=>{await api("/privacy-request/review",{id:r.id,status:"completed",resolution:(document.getElementById(`privacy-${r.id}`) as HTMLInputElement)?.value});await refresh();},"Request completed")}>Complete request</button><button className="text-button danger" disabled={busy} onClick={()=>run(async()=>{await api("/privacy-request/review",{id:r.id,status:"declined",resolution:(document.getElementById(`privacy-${r.id}`) as HTMLInputElement)?.value||"Please contact the business for assistance."});await refresh();},"Request declined")}>Decline</button></div></div>):<p className="muted">No open privacy requests.</p>}
+              </section>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -1538,6 +1684,7 @@ function App() {
             {auth ? (
               <AuthForm
                 demo={catalog.demo}
+                recoveryEnabled={catalog.recoveryEnabled}
                 busy={busy}
                 signIn={async (path, values) => {
                   const result = await run(
@@ -1631,16 +1778,139 @@ function SignIn({ onClick }: { onClick: () => void }) {
 }
 function AuthForm({
   demo,
+  recoveryEnabled,
   busy,
   signIn,
 }: {
   demo: boolean;
+  recoveryEnabled: boolean;
   busy: boolean;
   signIn: (p: string, b: any) => void;
 }) {
   const [signup, setSignup] = useState(false);
+  const [token, setToken] = useState(
+    () => new URLSearchParams(window.location.hash.slice(1)).get("reset") || "",
+  );
+  const [recovery, setRecovery] = useState(!!token);
+  const [pending, setPending] = useState(false);
+  const [feedback, setFeedback] = useState("");
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    if (token)
+      window.history.replaceState(
+        null,
+        "",
+        window.location.pathname + window.location.search,
+      );
+  }, []);
+  if (recovery)
+    return (
+      <form
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (pending) return;
+          const values = Object.fromEntries(new FormData(e.currentTarget));
+          if (token && values.password !== values.confirm) {
+            setProblem("Passwords do not match.");
+            return;
+          }
+          setPending(true);
+          setProblem("");
+          setFeedback("");
+          try {
+            const result = await api(
+              token ? "/auth/reset" : "/auth/forgot",
+              token
+                ? { token, password: values.password }
+                : { email: values.email },
+            );
+            if (token) {
+              setToken("");
+              setRecovery(false);
+              setFeedback("Password updated. Sign in with your new password.");
+            } else setFeedback(result.message);
+          } catch (e: any) {
+            setProblem(e.message);
+          } finally {
+            setPending(false);
+          }
+        }}
+      >
+        <h3>{token ? "Choose a new password" : "Reset your password"}</h3>
+        <p>
+          {token
+            ? "Use at least 12 characters. Updating your password signs out all devices."
+            : "Enter your account email and we’ll send a link that expires in 20 minutes."}
+        </p>
+        {problem && (
+          <p role="alert" className="error">
+            {problem}
+          </p>
+        )}
+        {feedback && <p role="status">{feedback}</p>}
+        {token ? (
+          <>
+            <label>
+              New password
+              <input
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={256}
+                required
+              />
+            </label>
+            <label>
+              Confirm new password
+              <input
+                name="confirm"
+                type="password"
+                autoComplete="new-password"
+                minLength={12}
+                maxLength={256}
+                required
+              />
+            </label>
+          </>
+        ) : (
+          <label>
+            Email address
+            <input
+              name="email"
+              type="email"
+              autoComplete="email"
+              maxLength={254}
+              required
+            />
+          </label>
+        )}
+        <button className="full" disabled={pending}>
+          {pending
+            ? "Please wait…"
+            : token
+              ? "Save new password"
+              : "Send reset link"}
+        </button>
+        <button
+          type="button"
+          className="text-button"
+          disabled={pending}
+          onClick={() => {
+            setRecovery(false);
+            setToken("");
+            setFeedback("");
+            setProblem("");
+          }}
+        >
+          Back to sign in
+        </button>
+      </form>
+    );
+
   return (
     <>
+      {feedback && <p role="status">{feedback}</p>}
       {demo && (
         <div className="demo-auth">
           <Badge type="green">FICTIONAL DEMO ACCOUNT</Badge>
@@ -1674,7 +1944,13 @@ function AuthForm({
         )}
         <label>
           Email address
-          <input name="email" type="email" autoComplete="email" required />
+          <input
+            name="email"
+            type="email"
+            autoComplete="email"
+            maxLength={254}
+            required
+          />
         </label>
         <label>
           Password
@@ -1682,6 +1958,7 @@ function AuthForm({
             name="password"
             type="password"
             autoComplete={signup ? "new-password" : "current-password"}
+            maxLength={256}
             minLength={signup ? 12 : 1}
             required
           />
@@ -1696,10 +1973,22 @@ function AuthForm({
           ? "Already have an account? Sign in"
           : "New here? Create an account"}
       </button>
-      <p className="small muted">
-        Password reset email is not configured yet. Contact the business for
-        account support.
-      </p>
+      {recoveryEnabled ? (
+        <button
+          type="button"
+          className="text-button"
+          onClick={() => {
+            setRecovery(true);
+            setFeedback("");
+          }}
+        >
+          Forgot your password?
+        </button>
+      ) : (
+        <p className="small muted">
+          Need help signing in? Contact the business for account support.
+        </p>
+      )}
     </>
   );
 }
@@ -3245,7 +3534,7 @@ function Reports({ data }: { data: Item | null }) {
     const cell = (v: any) =>
       '"' +
       String(v ?? "")
-        .replace(/^[=+@-]/, "'$&")
+        .replace(/^[\s]*[=+@-]|^[\t\r\n]/, "'$&")
         .replaceAll('"', '""') +
       '"';
     const list = [
@@ -3276,6 +3565,24 @@ function Reports({ data }: { data: Item | null }) {
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
+  const closeout = () => {
+    const cell = (v:any) => '"'+String(v??"").replace(/^[\s]*[=+@-]|^[\t\r\n]/,"'$&").replaceAll('"','""')+'"';
+    const bookings=(data?.bookings||[]).filter((b:Item)=>day(b.start_at)===from);
+    const payments=(data?.payments||[]).filter((p:Item)=>p.status==="paid"&&day(p.paid_at)===from);
+    const refunds=(data?.refunds||[]).filter((r:Item)=>r.status==="completed"&&day(r.completed_at)===from);
+    const lines=[
+      ["section","reference","time_sast","service_or_method","status","assigned_staff","amount_zar"],
+      ...bookings.map((b:Item)=>["booking",b.reference,timeLabel(b.start_at),b.service_name,b.status,b.assigned_name||"",(Number(b.total||0)/100).toFixed(2)]),
+      ...payments.map((p:Item)=>["payment",p.reference, timeLabel(p.paid_at),p.provider,p.status,"",(p.amount/100).toFixed(2)]),
+      ...refunds.map((r:Item)=>["refund",r.external_ref,day(r.completed_at),"refund",r.status,"",(-r.amount/100).toFixed(2)]),
+      ["summary","","","bookings",bookings.length,"",""],
+      ["summary","","","completed paid washes",bookings.filter((b:Item)=>b.status==="Completed"&&b.payment_status==="paid").length,"",""],
+      ["summary","","","gross collections",payments.length,"",(payments.reduce((n:number,p:Item)=>n+p.amount,0)/100).toFixed(2)],
+      ["summary","","","completed refunds",refunds.length,"",(-refunds.reduce((n:number,r:Item)=>n+r.amount,0)/100).toFixed(2)],
+    ];
+    const url=URL.createObjectURL(new Blob(["\uFEFF"+lines.map(row=>row.map(cell).join(",")).join("\r\n")],{type:"text/csv;charset=utf-8"}));
+    const a=document.createElement("a");a.href=url;a.download=`eastfield-daily-closeout-${from}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+  };
   return (
     <>
       <div className="report-controls">
@@ -3300,6 +3607,7 @@ function Reports({ data }: { data: Item | null }) {
         <button className="secondary" onClick={csv}>
           <Download size={17} /> Export CSV
         </button>
+        <button className="secondary" onClick={closeout}><Download size={17} /> Daily closeout · {from}</button>
       </div>
       <div className="metric-grid three">
         {[
